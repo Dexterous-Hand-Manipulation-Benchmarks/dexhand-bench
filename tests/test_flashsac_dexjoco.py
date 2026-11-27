@@ -153,6 +153,23 @@ def test_step_reports_final_obs_and_the_means_of_the_episodes_that_ended(wrapper
     assert means[f"env/{fake_sim.FOOD_RISE}"].mean == pytest.approx(fake_sim.FAKE_RISE_PER_STEP * SUCCESS_STEP)
 
 
+def test_progress_without_a_value_does_not_count_as_an_episode(wrapper: Any) -> None:
+    wrapper.reset()
+    real_step = wrapper.pool.step
+
+    def step_with_one_stepless_episode(action: torch.Tensor) -> Any:
+        *returned, info = real_step(action)
+        info["log"][fake_sim.FOOD_RISE][0] = float("nan")
+        return (*returned, info)
+
+    wrapper.pool.step = step_with_one_stepless_episode
+    for _ in range(SUCCESS_STEP):
+        _, _, _, _, infos = wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+    means = {episode_mean.metric: episode_mean for episode_mean in infos["episode_means"]}
+    assert means["train/success"].episodes == NUM_ENVS
+    assert means[f"env/{fake_sim.FOOD_RISE}"].episodes == NUM_ENVS - 1
+
+
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
 @pytest.mark.parametrize("which", ["next observation", "final_obs"])
 def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value: float) -> None:
