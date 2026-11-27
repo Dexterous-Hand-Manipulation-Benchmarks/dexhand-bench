@@ -19,11 +19,19 @@ flash_envs = pytest.importorskip("flash_rl.envs")
 flash_evaluation = pytest.importorskip("flash_rl.evaluation")
 fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
 eval_protocol = pytest.importorskip("dexjoco_bench.eval_protocol")
+dexjoco_evaluation = pytest.importorskip("dexjoco_bench.evaluation")
 GlobalHydra = pytest.importorskip("hydra.core.global_hydra").GlobalHydra
 import dexjoco_bench  # noqa: E402
 
 FLASHSAC_DIR = Path(__file__).parents[1] / "algorithms/FlashSAC"
 PROTOCOL_SCENES = 150
+TEST_SEED_START = 10_000
+VALIDATION_SEED_START = 30_000
+IN_TRAINING_METRICS = {
+    "eval/dexjoco_success", "eval/dexjoco_success_ci_low", "eval/dexjoco_success_ci_high",
+    "eval/return", "eval/ep_length", "eval/diverged",
+}  # fmt: skip
+OBS_DIM = fake_sim.FAKE_OBS_DIM
 NUM_INTERACTION_STEPS = 12
 SUCCESS_STEP = 2
 NUM_EVAL_ENVS = 2
@@ -57,12 +65,34 @@ class ConstantAgent:
 
 @pytest.fixture(autouse=True)
 def fake_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
-    scenes = tuple(eval_protocol.EvalScene(10_000 + index, index) for index in range(PROTOCOL_SCENES))
-    monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", lambda task: scenes)
+    """The fake task has no protocol entry: its test and validation scenes are made up here."""
+    test_scenes = tuple(eval_protocol.EvalScene(TEST_SEED_START + index, index) for index in range(PROTOCOL_SCENES))
+    monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", lambda task: test_scenes)
+    monkeypatch.setattr(
+        "dexjoco_bench.eval_protocol.validation_scenes",
+        lambda task, count: tuple(
+            eval_protocol.EvalScene(VALIDATION_SEED_START + index, VALIDATION_SEED_START + index)
+            for index in range(count)
+        ),
+    )
     monkeypatch.setattr(
         "dexjoco_bench.simulation.UpstreamFactory",
         lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), success_step=SUCCESS_STEP),
     )
+
+
+@pytest.fixture
+def evaluated_scenes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """The scenes of every evaluation that runs, in order."""
+    played: list[tuple[Any, ...]] = []
+    real_evaluate = dexjoco_evaluation.evaluate
+
+    def recording_evaluate(env: Any, policy: Any, scenes: Any) -> Any:
+        played.append(tuple(scenes))
+        return real_evaluate(env, policy, scenes)
+
+    monkeypatch.setattr("dexjoco_bench.evaluation.evaluate", recording_evaluate)
+    return played
 
 
 def make_config(**overrides: Any) -> Any:
@@ -104,10 +134,7 @@ def test_evaluation_runs_on_its_own_pool_and_closes_it(train_env: Any) -> None:
     assert pool is not train_env.pool and pool.total_env_steps > 0
     with pytest.raises(RuntimeError, match="pool is closed"):
         pool.reset()
-    assert set(metrics) == {
-        "eval/dexjoco_success", "eval/dexjoco_success_ci_low", "eval/dexjoco_success_ci_high",
-        "eval/return", "eval/ep_length", "eval/diverged",
-    }  # fmt: skip
+    assert set(metrics) == IN_TRAINING_METRICS
     assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
     assert metrics["eval/dexjoco_success"] == 1.0 and metrics["eval/ep_length"] == SUCCESS_STEP
     assert metrics["eval/diverged"] == 0.0
@@ -121,12 +148,26 @@ def test_a_deterministic_policy_gives_the_same_evaluation_twice(train_env: Any) 
     assert flash_evaluation.evaluate(agent, evaluator, 5, "dexjoco") == first
 
 
-def test_in_training_evaluations_use_a_prefix_of_the_protocol_and_the_final_one_all_of_it() -> None:
+def test_in_training_evaluations_play_validation_scenes_and_the_final_one_the_test_scenes(
+    train_env: Any, evaluated_scenes: list[tuple[Any, ...]]
+) -> None:
     evaluator = flash_dexjoco.DexJocoEvaluator(make_config(), "cpu")
-    assert [scene.scene_seed for scene in evaluator.scenes(3)] == [10_000, 10_001, 10_002]
-    assert evaluator.num_final_episodes == PROTOCOL_SCENES
-    with pytest.raises(ValueError, match=f"between 1 and {PROTOCOL_SCENES}"):
-        evaluator.scenes(PROTOCOL_SCENES + 1)
+    agent = ConstantAgent(train_env.num_actions)
+
+    flash_dexjoco.evaluate_dexjoco(agent, evaluator, 3)
+    flash_dexjoco.evaluate_dexjoco_final(agent, evaluator)
+
+    in_training, final = evaluated_scenes
+    assert [scene.scene_seed for scene in in_training] == [VALIDATION_SEED_START + index for index in range(3)]
+    assert [scene.scene_seed for scene in final] == [TEST_SEED_START + index for index in range(PROTOCOL_SCENES)]
+
+
+def test_the_final_evaluation_has_keys_of_its_own_and_no_curve_gets_its_point(train_env: Any) -> None:
+    evaluator = flash_dexjoco.DexJocoEvaluator(make_config(), "cpu")
+    agent = ConstantAgent(train_env.num_actions)
+    final = flash_dexjoco.evaluate_dexjoco_final(agent, evaluator)
+    assert set(final) == {f"{name}_final" for name in IN_TRAINING_METRICS}
+    assert not set(final) & IN_TRAINING_METRICS
 
 
 def test_a_missing_protocol_file_names_the_editable_install(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,7 +176,54 @@ def test_a_missing_protocol_file_names_the_editable_install(monkeypatch: pytest.
 
     monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", missing)
     with pytest.raises(RuntimeError, match="installed editable"):
-        flash_dexjoco.DexJocoEvaluator(make_config(), "cpu").scenes(1)
+        flash_dexjoco.DexJocoEvaluator(make_config(), "cpu").test_scenes()
+
+
+class ObservationAgent:
+    """An agent whose action depends on the observation, recording the batch shapes it is asked for."""
+
+    def __init__(self, action_dim: int) -> None:
+        self.action_dim = action_dim
+        self.batch_shapes: list[tuple[int, ...]] = []
+
+    def sample_actions(
+        self, interaction_step: int, prev_transition: MutableMapping[str, torch.Tensor], training: bool
+    ) -> torch.Tensor:
+        observations = prev_transition["next_observation"]
+        self.batch_shapes.append(tuple(observations.shape))
+        return torch.tanh(observations[:, : self.action_dim] * 0.5)
+
+
+def test_the_policy_always_asks_the_agent_for_all_envs_and_answers_like_a_per_row_call() -> None:
+    action_dim = 3
+    agent = ObservationAgent(action_dim)
+    running = torch.arange(3 * OBS_DIM, dtype=torch.float32).reshape(3, OBS_DIM) / 10
+    policy = flash_dexjoco.deterministic_policy(agent, NUM_EVAL_ENVS + 2)
+
+    padded_call = policy(running, ())
+    per_row_calls = torch.cat([agent.sample_actions(0, {"next_observation": row[None]}, False) for row in running])
+
+    torch.testing.assert_close(padded_call, per_row_calls)
+    assert agent.batch_shapes[0] == (NUM_EVAL_ENVS + 2, OBS_DIM)
+    assert padded_call.shape == (3, action_dim)
+
+
+def test_a_null_num_eval_envs_is_refused_with_the_fix() -> None:
+    with pytest.raises(ValueError, match="num_eval_envs is null"):
+        make_config(num_eval_envs=None)
+
+
+def test_dirty_dexjoco_code_refuses_the_run_and_names_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dexjoco_bench.version import CheckoutState  # noqa: PLC0415
+
+    def state(uncommitted: tuple[str, ...]) -> Any:
+        return CheckoutState("a" * SHA_LENGTH, "b" * SHA_LENGTH, "b" * SHA_LENGTH, uncommitted, True)
+
+    monkeypatch.setattr(flash_dexjoco, "dexjoco_bench_states", lambda worker_python: state(()))
+    flash_dexjoco.refuse_dirty_dexjoco(sys.executable)
+    monkeypatch.setattr(flash_dexjoco, "dexjoco_bench_states", lambda worker_python: state((" M src/x.py",)))
+    with pytest.raises(RuntimeError, match=r"(?s)uncommitted change:  M src/x.py.*--allow-dirty-dexjoco"):
+        flash_dexjoco.refuse_dirty_dexjoco(sys.executable)
 
 
 def test_the_env_step_count_must_be_whole_interaction_steps() -> None:
@@ -163,6 +251,38 @@ def test_train_py_imports_genesis_except_for_dexjoco(override: str) -> None:
         assert result.returncode != 0 and "genesis" in result.stderr
 
 
+def test_a_dirty_checkout_is_refused_before_the_training_pool_is_built(
+    train_run: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = train_run.module
+
+    def refuse(worker_python: str) -> None:
+        raise RuntimeError("dirty checkout")
+
+    def build_pool(**kwargs: Any) -> None:
+        raise AssertionError("the training pool was built before the checkout was checked")
+
+    monkeypatch.setattr(module, "refuse_dirty_dexjoco", refuse)
+    monkeypatch.setattr(module, "create_envs", build_pool)
+    GlobalHydra.instance().clear()
+    args = argparse.Namespace(
+        config_path="./configs",
+        config_name="flashSAC_base",
+        overrides=ENV_OVERRIDES,
+        allow_dirty_dexmachina=False,
+        allow_dirty_dexjoco=False,
+    )
+    with pytest.raises(RuntimeError, match="dirty checkout"):
+        module.run(args)
+    GlobalHydra.instance().clear()
+    monkeypatch.setattr(module, "refuse_dirty_dexjoco", lambda worker_python: pytest.fail("flag ignored"))
+    args.allow_dirty_dexjoco = True
+    with pytest.raises(AssertionError, match="before the checkout was checked"):
+        module.run(args)
+    GlobalHydra.instance().clear()
+
+
 @editable_install
 def test_train_run_evaluates_on_its_own_pool_and_writes_the_run_files(
     train_run: Any,  # noqa: F811
@@ -172,14 +292,20 @@ def test_train_run_evaluates_on_its_own_pool_and_writes_the_run_files(
     monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
     logger = MeterLogger()
     asked: list[int] = []
+    final_evaluations: list[dict[str, float]] = []
 
     def recording_evaluate(agent: Any, env: Any, num_episodes: int, env_type: str) -> dict[str, float]:
         asked.append(num_episodes)
         return flash_evaluation.evaluate(agent, env, num_episodes, env_type)
 
+    def recording_final(agent: Any, env: Any) -> dict[str, float]:
+        final_evaluations.append(flash_dexjoco.evaluate_dexjoco_final(agent, env))
+        return final_evaluations[-1]
+
     monkeypatch.setattr(module, "create_envs", flash_envs.create_envs)
     monkeypatch.setattr(module, "create_logger", lambda cfg: logger)
     monkeypatch.setattr(module, "evaluate", recording_evaluate)
+    monkeypatch.setattr(module, "evaluate_dexjoco_final", recording_final)
     monkeypatch.setattr(module, "record_video", flash_evaluation.record_video)
     GlobalHydra.instance().clear()
     module.run(
@@ -188,26 +314,37 @@ def test_train_run_evaluates_on_its_own_pool_and_writes_the_run_files(
             config_name="flashSAC_base",
             overrides=[*ENV_OVERRIDES, "num_eval_envs=1", f"num_env_steps={NUM_ENVS * NUM_INTERACTION_STEPS}"],
             allow_dirty_dexmachina=False,
+            allow_dirty_dexjoco=False,
         )
     )
     GlobalHydra.instance().clear()
 
-    assert asked == [1, PROTOCOL_SCENES]  # before training the configured count, at the end every test scene
-    assert "eval/dexjoco_success" in logger.logged[0] and "eval/dexjoco_success" in logger.logged[-1]
+    assert asked == [1]  # before training, the configured count of validation scenes
+    assert len(final_evaluations) == 1
+    assert "eval/dexjoco_success" in logger.logged[0] and "eval/dexjoco_success_final" not in logger.logged[0]
+    assert "eval/dexjoco_success_final" in logger.logged[-1] and "eval/dexjoco_success" not in logger.logged[-1]
     run_directory = next(train_run.directory.rglob(flash_dexjoco.VERSIONS_FILENAME)).parent
     versions = json.loads((run_directory / flash_dexjoco.VERSIONS_FILENAME).read_text())
-    assert len(versions["client"]["sha"]) == SHA_LENGTH and versions["client"] == versions["worker"]
+    assert len(versions["head"]) == SHA_LENGTH and versions["simulator_has_exactly_our_patches"]
     assert (run_directory / "config.yaml").exists()
     assert (run_directory / "training_finished").exists()
     assert not (run_directory / "env_spec.json").exists()
 
 
 @editable_install
-def test_client_and_worker_commits_are_recorded_and_must_agree(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, worker = flash_dexjoco.dexjoco_bench_states(sys.executable)
-    assert client == worker
-    other = flash_dexjoco.PackageState("0" * SHA_LENGTH, dirty=False)
-    states = iter([client, other])
-    monkeypatch.setattr(flash_dexjoco, "_package_state", lambda directory: next(states))
-    with pytest.raises(RuntimeError, match="same commit"):
+def test_the_workers_checkout_is_the_clients_and_a_different_one_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = flash_dexjoco.dexjoco_bench_states(sys.executable)
+    assert len(state.head) == SHA_LENGTH and state.simulator_has_exactly_our_patches
+
+    real_run = subprocess.run
+
+    def run(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        result = real_run(command, *args, **kwargs)
+        if "dexjoco_bench.version" in command:
+            other = {**json.loads(result.stdout), "simulator_head": "0" * SHA_LENGTH}
+            return subprocess.CompletedProcess(command, 0, json.dumps(other), "")
+        return result
+
+    monkeypatch.setattr(flash_dexjoco.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="same commit and simulator"):
         flash_dexjoco.dexjoco_bench_states(sys.executable)
