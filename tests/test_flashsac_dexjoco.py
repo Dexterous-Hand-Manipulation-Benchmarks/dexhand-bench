@@ -1,17 +1,20 @@
 """FlashSAC's DexJoCo adapter against dexjoco_bench's fake simulation (no MuJoCo)."""
 
 import dataclasses
+import json
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 flash_dexjoco = pytest.importorskip("flash_rl.envs.dexjoco", reason="needs the flashsac extra")
+flash_envs = pytest.importorskip("flash_rl.envs")
 fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
 hydra = pytest.importorskip("hydra")
 
@@ -34,13 +37,14 @@ HYDRA_KWARGS: dict[str, Any] = {
     "seed": SEED,
 }
 MUJOCO_PROBE = """
+import json
 import sys
 import torch
 from dexjoco_bench.fake_sim import FakeFactory, fake_spec
 from dexjoco_bench.pool import DexJocoVecEnv
 from flash_rl.envs.dexjoco import DexJocoEnvConfig, DexJocoFlashSACWrapper
 
-config = DexJocoEnvConfig.from_hydra({hydra_kwargs!r})
+config = DexJocoEnvConfig.from_hydra(json.loads(sys.argv[1]))
 env = DexJocoFlashSACWrapper(DexJocoVecEnv(FakeFactory(fake_spec()), sys.executable, 1, 0), config)
 env.reset()
 env.step(torch.zeros(1, env.num_actions))
@@ -53,35 +57,28 @@ class OtherSemantics(Enum):
     EVERY_END_TERMINAL = "every_end_terminal"
 
 
-def make_wrapper(
-    success_step: int | None = None, **config_overrides: Any
-) -> Any:
-    from dexjoco_bench.pool import DexJocoVecEnv  # noqa: PLC0415
+@pytest.fixture
+def make_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Any]]:
+    """Builds the wrapper through make_dexjoco_env, with the fake simulation in place of the upstream one."""
+    envs: list[Any] = []
 
-    config = flash_dexjoco.DexJocoEnvConfig.from_hydra({**HYDRA_KWARGS, **config_overrides})
-    pool = DexJocoVecEnv(
-        fake_sim.FakeFactory(fake_sim.fake_spec(), success_step=success_step), WORKER_PYTHON, NUM_ENVS, SEED
-    )
-    try:
-        return flash_dexjoco.DexJocoFlashSACWrapper(pool, config)
-    except ValueError:
-        pool.close()
-        raise
+    def make(success_step: int | None = None, **config_overrides: Any) -> Any:
+        monkeypatch.setattr(
+            "dexjoco_bench.simulation.UpstreamFactory",
+            lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), success_step=success_step),
+        )
+        config = flash_dexjoco.DexJocoEnvConfig.from_hydra({**HYDRA_KWARGS, **config_overrides})
+        envs.append(flash_dexjoco.make_dexjoco_env(config, "cpu"))
+        return envs[-1]
+
+    yield make
+    for env in envs:
+        env.close()
 
 
 @pytest.fixture
-def wrapper() -> Iterator[Any]:
-    env = make_wrapper(success_step=SUCCESS_STEP)
-    yield env
-    env.close()
-
-
-def test_config_reads_the_hydra_kwargs() -> None:
-    config = flash_dexjoco.DexJocoEnvConfig.from_hydra(HYDRA_KWARGS)
-    assert (config.task, config.hand, config.worker_python) == ("fake", "fake", WORKER_PYTHON)
-    assert (config.gamma, config.num_train_envs, config.num_eval_envs, config.seed) == (
-        fake_sim.FAKE_GAMMA, NUM_ENVS, 1, SEED
-    )
+def wrapper(make_env: Callable[..., Any]) -> Any:
+    return make_env(success_step=SUCCESS_STEP)
 
 
 def test_env_config_file_links_the_run_settings_and_needs_a_worker_python() -> None:
@@ -92,6 +89,14 @@ def test_env_config_file_links_the_run_settings_and_needs_a_worker_python() -> N
     assert (cfg.env.gamma, cfg.env.n_step) == (cfg.gamma, cfg.n_step)
     assert cfg.env.bootstrap_on_timeout == cfg.agent.bootstrap_on_timeout
     assert cfg.env.use_effective_gamma == cfg.agent.use_effective_gamma
+    config = flash_dexjoco.DexJocoEnvConfig.from_hydra(OmegaConf.to_container(cfg.env, resolve=True))
+    assert (config.task, config.hand, config.worker_python) == ("pick_bucket", "inspire", "/some/python")
+    assert (config.gamma, config.num_train_envs, config.num_eval_envs, config.seed) == (
+        cfg.gamma,
+        cfg.num_train_envs,
+        cfg.num_eval_envs,
+        cfg.seed,
+    )
     with pytest.raises(Exception, match="worker_python"):
         _ = missing.env.worker_python
     hydra.core.global_hydra.GlobalHydra.instance().clear()
@@ -109,9 +114,9 @@ def test_n_step_above_one_needs_the_effective_gamma() -> None:
     flash_dexjoco.DexJocoEnvConfig.from_hydra({**HYDRA_KWARGS, "n_step": 1, "use_effective_gamma": False})
 
 
-def test_gamma_that_differs_from_the_task_is_refused() -> None:
+def test_gamma_that_differs_from_the_task_is_refused(make_env: Callable[..., Any]) -> None:
     with pytest.raises(ValueError, match=rf"gamma is 0.95 but the task 'fake' defines gamma {fake_sim.FAKE_GAMMA}"):
-        make_wrapper(gamma=0.95)
+        make_env(gamma=0.95)
 
 
 def test_other_end_semantics_are_refused() -> None:
@@ -133,18 +138,19 @@ def test_step_reports_final_obs_and_the_means_of_the_episodes_that_ended(wrapper
     for _ in range(1, SUCCESS_STEP):
         _, _, terminated, truncated, infos = wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
         assert not (terminated.any() or truncated.any())
-        assert infos["episode_info"] == {}
+        assert infos["episode_means"] == ()
 
     obs, reward, terminated, truncated, infos = wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
     assert terminated.all() and not truncated.any()
     assert reward.tolist() == [1.0] * NUM_ENVS
     assert (infos["final_obs"][:, fake_sim.STEP_ENTRY] == SUCCESS_STEP).all()
     assert (obs[:, fake_sim.STEP_ENTRY] == 0).all()  # already the new episode
-    metrics = infos["episode_info"]
-    assert metrics["train/success"] == 1.0
-    assert metrics["train/ep_length"] == SUCCESS_STEP
-    assert metrics["train/nan_rate"] == 0.0
-    assert metrics[f"env/{fake_sim.FOOD_RISE}"] == pytest.approx(fake_sim.FAKE_RISE_PER_STEP * SUCCESS_STEP)
+    means = {episode_mean.metric: episode_mean for episode_mean in infos["episode_means"]}
+    assert {episode_mean.episodes for episode_mean in means.values()} == {NUM_ENVS}
+    assert means["train/success"].mean == 1.0
+    assert means["train/ep_length"].mean == SUCCESS_STEP
+    assert means["train/nan_rate"].mean == 0.0
+    assert means[f"env/{fake_sim.FOOD_RISE}"].mean == pytest.approx(fake_sim.FAKE_RISE_PER_STEP * SUCCESS_STEP)
 
 
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
@@ -166,7 +172,33 @@ def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value
         wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
 
 
+def test_create_envs_builds_the_training_env_and_refuses_evaluation_until_it_has_a_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "dexjoco_bench.simulation.UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec())
+    )
+    kwargs = {key: HYDRA_KWARGS[key] for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout")}
+    train_env, eval_env, record_env = flash_envs.create_envs(
+        env_type="dexjoco", seed=SEED, env_name="dexjoco/fake", num_train_envs=NUM_ENVS, num_eval_envs=1,
+        num_record_envs=1, rescale_action=None, max_episode_steps=None, rl_device="cpu", n_step=1,
+        use_effective_gamma=True, **kwargs,
+    )  # fmt: skip
+    try:
+        train_env.reset()
+        train_env.step(torch.zeros(NUM_ENVS, train_env.num_actions))
+        assert eval_env is not train_env and record_env is not train_env
+        for unused_env in (eval_env, record_env):
+            with pytest.raises(NotImplementedError, match="needs its own evaluation pool"):
+                unused_env.reset()
+    finally:
+        train_env.close()
+
+
 def test_adapter_and_fake_pool_load_no_mujoco() -> None:
-    script = MUJOCO_PROBE.format(hydra_kwargs={**HYDRA_KWARGS, "num_train_envs": 1})
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [sys.executable, "-c", MUJOCO_PROBE, json.dumps({**HYDRA_KWARGS, "num_train_envs": 1})],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
     assert result.stdout.splitlines()[-1] == "False"
