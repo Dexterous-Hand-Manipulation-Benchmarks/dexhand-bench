@@ -163,8 +163,9 @@ def test_progress_without_a_value_does_not_count_as_an_episode(wrapper: Any) -> 
         return (*returned, info)
 
     wrapper.pool.step = step_with_one_stepless_episode
-    for _ in range(SUCCESS_STEP):
-        _, _, _, _, infos = wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+    for _ in range(1, SUCCESS_STEP):
+        wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+    *_, infos = wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
     means = {episode_mean.metric: episode_mean for episode_mean in infos["episode_means"]}
     assert means["train/success"].episodes == NUM_ENVS
     assert means[f"env/{fake_sim.FOOD_RISE}"].episodes == NUM_ENVS - 1
