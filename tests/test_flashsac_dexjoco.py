@@ -86,7 +86,7 @@ def test_env_config_file_links_the_run_settings_and_needs_a_worker_python() -> N
     with hydra.initialize_config_dir(version_base=None, config_dir=CONFIG_DIR):
         cfg = hydra.compose(config_name=CONFIG_NAME, overrides=["env=dexjoco", "env.worker_python=/some/python"])
         missing = hydra.compose(config_name=CONFIG_NAME, overrides=["env=dexjoco"])
-    assert cfg.num_eval_envs == 25 and cfg.env.num_eval_envs == 25
+    assert cfg.num_eval_envs == 10 and cfg.env.num_eval_envs == 10
     assert cfg.num_eval_episodes % cfg.num_eval_envs == 0 and 150 % cfg.num_eval_envs == 0
     assert (cfg.env.gamma, cfg.env.n_step) == (cfg.gamma, cfg.n_step)
     assert cfg.env.bootstrap_on_timeout == cfg.agent.bootstrap_on_timeout
