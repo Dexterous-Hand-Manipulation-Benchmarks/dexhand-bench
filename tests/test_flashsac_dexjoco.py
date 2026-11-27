@@ -189,7 +189,7 @@ def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value
         wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
 
 
-def test_create_envs_builds_the_training_env_and_refuses_evaluation_until_it_has_a_pool(
+def test_create_envs_builds_the_training_env_and_an_evaluator_that_does_not_share_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
@@ -205,10 +205,9 @@ def test_create_envs_builds_the_training_env_and_refuses_evaluation_until_it_has
     try:
         train_env.reset()
         train_env.step(torch.zeros(NUM_ENVS, train_env.num_actions))
-        assert eval_env is not train_env and record_env is not train_env
-        for unused_env in (eval_env, record_env):
-            with pytest.raises(NotImplementedError, match="needs its own evaluation pool"):
-                unused_env.reset()
+        assert isinstance(eval_env, flash_dexjoco.DexJocoEvaluator)
+        with pytest.raises(NotImplementedError, match="cannot record videos"):
+            record_env.reset()
     finally:
         train_env.close()
 

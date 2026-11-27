@@ -129,6 +129,8 @@ def run_dexjoco(train_run: Any, monkeypatch: pytest.MonkeyPatch) -> Generator[Ca
         counts = {"ended": 0, "succeeded": 0}
 
         monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
+        # train.py asks the evaluator for the final scene count, which reads the protocol of an editable install.
+        monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", lambda task: (0,) * 150)  # only counted
         monkeypatch.setattr(
             "dexjoco_bench.simulation.UpstreamFactory",
             lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), **factory_kwargs),
@@ -161,6 +163,7 @@ def run_dexjoco(train_run: Any, monkeypatch: pytest.MonkeyPatch) -> Generator[Ca
         monkeypatch.setattr(module, "create_agent", keep_agent)
         monkeypatch.setattr(module, "create_logger", lambda cfg: logger)
         monkeypatch.setattr(module, "evaluate", lambda *args: {})
+        monkeypatch.setattr(module, "save_dexjoco_run_files", lambda *args: None)  # needs an editable install
         overrides = [
             *ENV_OVERRIDES,
             f"n_step={n_step}",
