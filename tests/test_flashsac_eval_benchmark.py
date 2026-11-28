@@ -236,11 +236,11 @@ def test_an_obs_normalizer_file_with_a_config_that_does_not_normalize_is_an_erro
         eval_dexmachina.evaluate_benchmark(step_dir, CPU)
 
 
-def test_a_config_that_normalizes_without_an_obs_normalizer_file_is_an_error(tmp_path):
+def test_loading_a_checkpoint_without_its_obs_normalizer_file_is_an_error(tmp_path):
     step_dir, _ = _save_run(tmp_path, normalize_observation=True)
     (step_dir / eval_dexmachina.OBS_NORMALIZER_FILENAME).unlink()
-    with pytest.raises(FileNotFoundError, match="normalize_observation true"):
-        eval_dexmachina.evaluate_benchmark(step_dir, CPU)
+    with pytest.raises(FileNotFoundError, match="normalize_observation is true"):
+        _eval_agent(tmp_path, step_dir)
 
 
 def test_a_directory_that_is_not_a_step_directory_is_refused(tmp_path):
@@ -327,6 +327,27 @@ def test_the_benchmark_metrics_are_plotted_against_the_env_step(monkeypatch):
     assert kinds == ["define_metric", "log", "summary"]  # defined before the first log
     assert calls[0][1] == (f"{PREFIX}/*", {"step_metric": f"{PREFIX}/env_step"})
     assert f"{PREFIX}/task_hash" in calls[2][1]
+
+
+def test_the_evaluation_resumes_the_training_run_and_never_creates_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    init_kwargs: dict[str, Any] = {}
+
+    def fake_init(**kwargs: Any) -> Any:
+        init_kwargs.update(kwargs)
+        return SimpleNamespace(summary=SimpleNamespace(update=lambda values: None))
+
+    fake_wandb = SimpleNamespace(
+        init=fake_init, define_metric=lambda *a, **k: None, log=lambda values: None, finish=lambda: None
+    )
+    monkeypatch.setattr(eval_dexmachina, "wandb", fake_wandb)
+    monkeypatch.setattr(eval_dexmachina.gs, "init", lambda **kwargs: None)
+    monkeypatch.setattr(eval_dexmachina, "evaluate_benchmark", lambda *args, **kwargs: _stub_evaluation())
+    args = eval_dexmachina.build_parser().parse_args(
+        ["--checkpoint_path", "step1", "--wandb_run_id", "r", "--device", CPU]
+    )
+    eval_dexmachina.run_benchmark(args)
+    assert init_kwargs["id"] == "r"
+    assert init_kwargs["resume"] == "must"
 
 
 @pytest.mark.parametrize(

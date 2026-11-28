@@ -31,11 +31,11 @@ jobs:
       - run: uv run --exact --extra ${{ matrix.extra }} pytest -m "not sim" -v
       # Golden rollouts were recorded on macOS arm64; on this runner they check the platform-independent parts.
       - if: matrix.extra == 'flashsac' || matrix.extra == 'fasttd3'
-        run: uv run --exact --extra ${{ matrix.extra }} pytest -m sim -v
+        run: scripts/run_sim_tests.sh ${{ matrix.extra }}
       # dexhand-ppo: 2-env CPU smoke test on the real simulator, and the fork's own core tests (GAE, normalisers,
       # configs; its Pendulum tests need gymnasium, which the umbrella extra does not install, and are skipped).
       - if: matrix.extra == 'dexhand-ppo'
-        run: uv run --exact --extra dexhand-ppo pytest -m sim -v
+        run: scripts/run_sim_tests.sh dexhand-ppo
       - if: matrix.extra == 'dexhand-ppo'
         run: uv run --exact --extra dexhand-ppo pytest algorithms/dexhand-ppo/tests -v
       # Type check our code; it needs the full flashsac install. Non-blocking until ruff and basedpyright are clean.
