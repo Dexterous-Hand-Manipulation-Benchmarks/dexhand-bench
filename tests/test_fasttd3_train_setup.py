@@ -57,7 +57,9 @@ GOLDEN_CASES = {
 # it could have, sqrt(numel * sumsq) (Cauchy-Schwarz), not to itself.
 STATS_RTOL = 1e-6
 OUTPUT_RTOL = 1e-5
-OUTPUT_ATOL = 1e-7
+# About 4x the machine noise seen once on CI (2.4e-7 in the SimbaV2 critic output) and far below the smallest real
+# change tried (SimbaV2's c_shift 3.0 -> 3.1 moves the outputs by about 1e-3).
+OUTPUT_ATOL = 1e-6
 
 
 class Captured(Exception):
