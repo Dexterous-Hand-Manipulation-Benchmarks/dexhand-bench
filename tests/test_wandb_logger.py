@@ -10,7 +10,6 @@ from omegaconf import OmegaConf
 from dexhand_bench import wandb_logger
 from dexhand_bench.wandb_logger import UniversalLogger
 
-
 _IDENTITY_ATTRIBUTES = ("algo", "hand", "clip", "seed", "num_train_envs", "num_eval_envs")
 # Every data attribute install() sets on the class.
 _INSTALLED_ATTRIBUTES = (
