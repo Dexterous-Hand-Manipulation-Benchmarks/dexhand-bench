@@ -23,13 +23,16 @@ def test_every_episode_end_is_done_and_never_a_time_out():
     assert dones.all() and not infos["time_outs"].any()
 
 
-def test_success_metrics_are_per_env_tensors():
+def test_success_metrics_are_the_env_reward_modules_per_env_values():
     raw, env = make()
     raw.dist = {"pos_dist": 0.03, "rot_dist": 0.1, "arti_dist": 0.05}
+    raw.success = {"success_2cm": torch.tensor([True, False]), "success_5cm": torch.tensor([False, True])}
     env.reset()
     *_, infos = env.step(torch.zeros(2, 2))
-    assert infos["success_2cm"].tolist() == [False, False]
-    assert infos["success_5cm"].tolist() == [True, True]
+    assert infos["success_2cm"].tolist() == [True, False], "success flags are the env's, not recomputed"
+    assert infos["success_5cm"].tolist() == [False, True]
+    for key, value in raw.dist.items():
+        assert infos[key].tolist() == pytest.approx([value, value]), f"{key} is the env's"
 
 
 def test_raw_obs_is_the_pre_reset_observation():
