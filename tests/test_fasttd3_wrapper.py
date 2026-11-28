@@ -73,6 +73,10 @@ def test_curriculum_spreads_the_spec_max_epochs_over_the_run_on_the_inner_env():
     assert raw.curriculum_epochs == [0, 1, 2, 3]
     assert final_epoch == 3
 
+    _, env_without_spec = make()
+    with pytest.raises(ValueError, match="needs the training env built from a spec"):
+        run_curriculum(env_without_spec, total_timesteps=8)
+
 
 def test_env_name_without_hand_and_clip_is_refused():
     with pytest.raises(ValueError, match="dexmachina\\|<hand>\\|<clip>"):
