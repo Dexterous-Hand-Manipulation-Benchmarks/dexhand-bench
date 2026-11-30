@@ -31,6 +31,7 @@ dependencies = [
 # wandb, jax), so only one can be installed at a time; see [tool.uv].conflicts.
 flashsac = [
     "flashrl",
+    "dexjoco-bench",
     "torch==2.5.1",
 ]
 fasttd3 = [
@@ -112,6 +113,7 @@ conflicts = [
 [tool.uv.sources]
 genesis-world = { path = "environments/Genesis", editable = true }
 dexmachina = { path = "environments/dexmachina", editable = true }
+dexjoco-bench = { path = "environments/dexjoco", editable = true }
 flashrl = { path = "algorithms/FlashSAC", editable = true }
 fast-td3 = { path = "algorithms/FastTD3", editable = true }
 reppo = { path = "algorithms/reppo", editable = true }
@@ -149,13 +151,16 @@ include = [
     "algorithms/FlashSAC/eval_dexmachina.py",
     "algorithms/FlashSAC/check_curriculum.py",
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
+    "algorithms/FlashSAC/flash_rl/envs/dexjoco.py",
 ]
 strict = [
     "src",
     "algorithms/FlashSAC/eval_dexmachina.py",
     "algorithms/FlashSAC/check_curriculum.py",
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
+    "algorithms/FlashSAC/flash_rl/envs/dexjoco.py",
 ]
 typeCheckingMode = "standard"
 # The path dependencies are editable installs, which the checker cannot follow.
-extraPaths = ["src", "tests", "algorithms/FlashSAC", "algorithms/FastTD3", "environments/dexmachina", "environments/Genesis"]
+extraPaths = ["src", "tests", "algorithms/FlashSAC", "algorithms/FastTD3", "environments/dexmachina", "environments/Genesis",
+    "environments/dexjoco/src"]
