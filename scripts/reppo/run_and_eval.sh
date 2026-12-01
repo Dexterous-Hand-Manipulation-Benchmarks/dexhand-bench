@@ -21,8 +21,9 @@ echo "[INFO] Running from directory: $(pwd)"
 #   zero_epoch        = 10000 - 1000 = 9000  (last 10% unassisted)
 #   first decay       >= wait_epochs(100), i.e. 1% into the run
 #
-# For the real run: total_time_steps=50_000_000 and restore the
-# full hand/clip/seed sweep below.
+# Budget: 191 iterations of 8192 envs x 32 steps = 50,069,504 env steps, the
+# smallest whole number of iterations that reaches the task's 50M budget.
+# Restore the full hand/clip/seed sweep below for the real run.
 # =====================================================================
 
 # How many checkpoints to render. ~40s each (200 frames @ 500x500 + encode +
@@ -74,7 +75,7 @@ for seed in "${seeds[@]}"; do
                 ++wandb.project="${WANDB_PROJECT}" \
                 ++wandb.entity="${WANDB_ENTITY:-null}" \
                 ++env.retarget_name="para" \
-                ++hyperparameters.total_time_steps=50_000_896 \
+                ++hyperparameters.total_time_steps=50_069_504 \
                 ++hyperparameters.num_envs=8192 \
                 ++hyperparameters.num_eval=16 \
 		        ++hyperparameters.num_steps=32 \
@@ -96,8 +97,6 @@ for seed in "${seeds[@]}"; do
                 ++env.curriculum=true \
                 ++use_rl_games=true \
 
-
-#           hyperparameters.total_time_steps=50_000_896 \
 
             echo "[SUCCESS] Training completed for $run_exp_name"
 
