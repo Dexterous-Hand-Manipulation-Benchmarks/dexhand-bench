@@ -155,3 +155,14 @@ def test_score_metrics_logs_every_score_under_its_field_name():
         "eval/floor/drop_rate": 1.0, "eval/floor/auc_add_part/top": 0.6, "eval/floor/auc_add_part/bottom": 0.4,
     }
     assert dex.DexMachinaEvaluator.selection_metric in dex.score_metrics("eval/", scored)
+
+
+@pytest.mark.parametrize("override", [{"seed": 1}, {"env": {"dexmachina": {"clip": "mixer-0-150"}}}])
+def test_a_checkpoint_from_another_run_is_refused(override):
+    from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run
+    from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
+
+    run = benchmark_spec(RunChoices(hand="allegro_hand", clip="box-30-230", seed=0, num_envs=NUM_ENVS))
+    check_checkpoint_belongs_to_run(_cfg(), run)  # its own run: accepted
+    with pytest.raises(ValueError, match="copied from another run"):
+        check_checkpoint_belongs_to_run(OmegaConf.merge(_cfg(), override), run)

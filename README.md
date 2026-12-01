@@ -86,7 +86,7 @@ Log in to W&B once with `uv run wandb login`.
 | `scripts/flashsac/pre_run_test.py` | Short smoke run for every hand/clip before a long sweep |
 | `scripts/fasttd3/train.sh`, `scripts/fasttd3/test_run.sh` | FastTD3 sweep / smoke test |
 | `scripts/reppo/run_and_eval.sh` | REPPO sweep with evaluation, videos and ADD |
-| `scripts/dexhand_ppo/train.sh` | One dexhand-ppo run (`PRESET`, `HAND`, `CLIP`, `SEED`; Hydra overrides pass through) |
+| `scripts/dexhand_ppo/train.sh` | One dexhand-ppo run (`PRESET`, `HAND`, `CLIP`, `SEED`; Hydra overrides pass through), then the shared evaluation of its final checkpoint |
 | `scripts/slurm/submit.sh <reppo\|ppo\|dexhand-ppo>` | Submit a cluster job with the `slurm` settings from `configs/` |
 | `scripts/analysis/get_training_data.py` | Export training curves from W&B to CSV (`--group all` for every method) |
 

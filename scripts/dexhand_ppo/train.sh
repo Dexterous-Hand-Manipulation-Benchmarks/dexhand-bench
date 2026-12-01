@@ -1,5 +1,5 @@
 #!/bin/bash
-# One dexhand-ppo training run on DexMachina's benchmark task.
+# One dexhand-ppo training run on DexMachina's benchmark task, then the evaluation of its final checkpoint.
 # Run variables (environment): HAND, CLIP, SEED, PRESET (default | baseline | reppo_budget), WANDB (1/0).
 # Further Hydra overrides are passed through, e.g.:
 #   PRESET=reppo_budget SEED=1000 scripts/dexhand_ppo/train.sh ppo.kl_target=0.01
@@ -26,3 +26,8 @@ fi
 echo "[INFO] ${EXP_NAME} -> ${RUN_DIR}"
 python -m dexhand_ppo.train "preset=${PRESET}" "seed=${SEED}" "env.dexmachina.hand=${HAND}" \
     "env.dexmachina.clip=${CLIP}" "exp_name=${EXP_NAME}" "hydra.run.dir=${RUN_DIR}" "${WANDB_ARGS[@]}" "$@"
+
+# The reported score: the final checkpoint on the shared evaluation protocol.
+EVAL_ARGS=()
+if [ "${WANDB}" = "1" ]; then EVAL_ARGS=("--wandb"); fi
+python -m dexhand_ppo.eval_dexmachina --checkpoint "${RUN_DIR}/checkpoints/final.pt" "${EVAL_ARGS[@]}"

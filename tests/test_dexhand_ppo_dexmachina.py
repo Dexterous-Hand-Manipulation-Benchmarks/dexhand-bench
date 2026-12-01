@@ -62,6 +62,31 @@ def test_short_training_run(genesis_cpu, isolated_hand_cfgs, tmp_path):
     for name in ("final.pt", "best.pt", "step_16.pt"):
         assert (run_dir / "checkpoints" / name).exists()
 
+    # The checkpoint evaluation, as train.sh calls it (device from the run's config.json, fresh eval env from
+    # env_spec.json, EVAL_SEED), reproduces the run's last online evaluation exactly: same weights, same episode.
+    from dexhand_ppo.eval_dexmachina import main as evaluate_checkpoint
+
+    final = run_dir / "checkpoints" / "final.pt"
+    # A run trained without W&B has no W&B run to log into: refused before any evaluation work.
+    with pytest.raises(FileNotFoundError, match="trained without W&B"):
+        evaluate_checkpoint(["--checkpoint", str(final), "--wandb"])
+    assert not list(final.parent.glob("benchmark_*"))
+    evaluate_checkpoint(["--checkpoint", str(final)])
+    trajectory_file, = final.parent.glob("benchmark_trajectory_final_*.npz")
+    assert score(load_trajectory(trajectory_file)) == score(load_trajectory(final_trajectory))
+    result_file, = final.parent.glob("benchmark_final_*.json")
+    result = json.loads(result_file.read_text())
+    assert result["metrics"]["benchmark/auc_add"] == last["eval/auc_add"]
+    assert result["metrics"]["benchmark/floor/auc_add"] == last["eval/floor/auc_add"]
+    assert (result["metrics"]["benchmark/checkpoint_step"], result["metrics"]["benchmark/env_step"]) == (2, 32)
+    assert result["provenance"]["benchmark/task_hash"] == task_hash(expected_spec)
+    # what the evaluation ran on: the training device from config.json, and the code it scored with
+    assert result["evaluation"]["device"] == "cpu"
+    evaluated_sha = result["provenance"]["benchmark/dexmachina_sha/evaluated"]
+    assert result["evaluation"]["repos"]["dexmachina"]["commit"] == evaluated_sha
+    with pytest.raises(FileExistsError, match="evaluated at this dexmachina commit"):
+        evaluate_checkpoint(["--checkpoint", str(final)])
+
 
 def test_an_evaluation_leaves_the_global_random_streams_alone(genesis_cpu, isolated_hand_cfgs, tmp_path):
     # The online evaluation sets no seed because nothing random reaches it; reseeding would change training.
