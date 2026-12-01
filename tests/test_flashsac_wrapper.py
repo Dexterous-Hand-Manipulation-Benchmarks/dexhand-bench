@@ -362,6 +362,19 @@ def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
     }
 
 
+def test_dexmachina_control_force_scalars_reach_wandb_under_env_names():
+    logged: list[dict[str, Any]] = []
+    fake_wandb = SimpleNamespace(log=logged.append, Video=object, Image=object)
+    logger = object.__new__(WandbTrainerLogger)
+    logger._wandb, logger.start_time, logger.media_dict = fake_wandb, 0.0, {}
+    logger.reset()
+    log = {"left_control_force": 1.5, "right_control_force": -0.25}
+    logger.update_metric(**flash_dex.summarize_per_env(log))
+    logger.log_metric(step=7)
+    payload = {k: v for k, v in logged[0].items() if not k.startswith("global/wall")}
+    assert payload == {"global/env_step": 7, "env/left_control_force": 1.5, "env/right_control_force": -0.25}
+
+
 PER_ENV_VALUES = [torch.tensor([1.0, 2.0, 3.0]), torch.tensor([2.0, float("nan")]), torch.full((2,), float("nan"))]
 
 
