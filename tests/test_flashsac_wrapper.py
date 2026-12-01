@@ -16,6 +16,8 @@ from fakes import FakeDexEnv, FakeDexVecEnv
 flash_dex = pytest.importorskip("flash_rl.envs.dexmachina", reason="needs the flashsac extra")
 from dexmachina.envs.benchmark_task import BENCHMARK_TASK  # noqa: E402
 
+from flash_rl.common.logger import WandbTrainerLogger, _sanitize_val  # noqa: E402
+
 BUDGET = BENCHMARK_TASK.budget_env_steps
 assert BUDGET is not None
 
@@ -281,3 +283,94 @@ def test_run_files_round_trip(tmp_path):
     assert (saved.spec, dict(saved.reward_overrides)) == (vec.spec, vec.reward_overrides)
     resolved = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
     assert OmegaConf.load(tmp_path / flash_dex.RUN_CONFIG_FILENAME) == resolved
+
+
+def test_per_env_log_values_become_mean_std_min_and_max_under_the_logged_names():
+    log = {
+        "task_rew": torch.tensor([1.0, 2.0, 3.0, 6.0]),
+        "pos_dist": torch.tensor([0.0, 2.0]),
+        "contact_force": 0.5,
+        "episode_rew": torch.tensor([1.0, 2.0]),
+    }
+    summary = flash_dex.summarize_per_env(log)
+    assert summary.pop("episode_rew") is log["episode_rew"]
+    # mean 3, population variance (4 + 1 + 0 + 9) / 4 = 3.5; pos_dist is mapped to env/pos_dist
+    assert summary == {
+        "env/task_rew": 3.0, "env/task_rew_std": pytest.approx(3.5**0.5),
+        "env/task_rew_min": 1.0, "env/task_rew_max": 6.0,
+        "env/pos_dist": 1.0, "env/pos_dist_std": 1.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 2.0,
+        "contact_force": 0.5,
+    }
+
+
+def test_logged_name_prefixes_only_keys_the_logger_would_drop():
+    assert flash_dex.logged_name("task_rew") == "env/task_rew"
+    assert flash_dex.logged_name("pos_dist") == "env/pos_dist"
+    assert flash_dex.logged_name("train/success_2cm") == "train/success_2cm"
+    assert flash_dex.logged_name("grad/task") == "grad/task"
+
+
+def test_per_env_log_statistics_skip_non_finite_entries_and_report_their_share():
+    nan = float("nan")
+    log = {
+        "r": torch.tensor([1.0, nan, 3.0, float("inf")]),
+        "all_nan": torch.tensor([nan, nan]),
+        "one": torch.tensor([nan]),
+    }
+    summary = flash_dex.summarize_per_env(log)
+    assert summary.pop("one") is log["one"]
+    assert summary == {
+        "env/r": 2.0, "env/r_std": 1.0, "env/r_min": 1.0, "env/r_max": 3.0, "env/r_nonfinite_frac": 0.5,
+        "env/all_nan_nonfinite_frac": 1.0,
+    }
+
+
+def test_step_reports_the_summarized_dexmachina_log():
+    raw, env = make()
+    vec_step = env.vec_env.step
+
+    def step_with_log(actions):
+        *outputs, info = vec_step(actions)
+        return (*outputs, {**info, "log": {"task_rew": torch.tensor([2.0, 4.0])}})
+
+    env.vec_env.step = step_with_log
+    env.reset()
+    *_, infos = env.step(torch.zeros(2, 2))
+    expected = {"env/task_rew": 3.0, "env/task_rew_std": 1.0, "env/task_rew_min": 2.0, "env/task_rew_max": 4.0}
+    assert infos["episode_info"] == expected
+
+
+def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
+    class Media:
+        pass
+
+    logged: list[dict[str, Any]] = []
+    fake_wandb = SimpleNamespace(log=logged.append, Video=Media, Image=Media)
+    logger = object.__new__(WandbTrainerLogger)
+    logger._wandb, logger.start_time, logger.media_dict = fake_wandb, 0.0, {}
+    logger.reset()
+    nan = float("nan")
+    log = {"task_rew": torch.tensor([1.0, 3.0]), "pos_dist": torch.tensor([0.0, nan]), "grad/task": 0.1}
+    logger.update_metric(**flash_dex.summarize_per_env(log))
+    logger.log_metric(step=7)
+    payload = {k: v for k, v in logged[0].items() if not k.startswith("global/wall")}
+    assert payload == {
+        "global/env_step": 7,
+        "env/task_rew": 2.0, "env/task_rew_std": 1.0, "env/task_rew_min": 1.0, "env/task_rew_max": 3.0,
+        "env/pos_dist": 0.0, "env/pos_dist_std": 0.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 0.0,
+        "env/pos_dist_nonfinite_frac": 0.5,
+    }
+
+
+PER_ENV_VALUES = [torch.tensor([1.0, 2.0, 3.0]), torch.tensor([2.0, float("nan")]), torch.full((2,), float("nan"))]
+
+
+@pytest.mark.parametrize("value", PER_ENV_VALUES)
+def test_logger_refuses_a_per_env_tensor_whatever_its_values(value):
+    with pytest.raises(ValueError, match=r"'task_rew'.*Tensor.*\(\d,\).*env adapter"):
+        _sanitize_val("task_rew", value)
+
+
+def test_logger_takes_one_element_values_and_drops_a_non_finite_one():
+    assert _sanitize_val("one", torch.tensor([2.0])) == 2.0
+    assert _sanitize_val("nan", torch.tensor([float("nan")])) is None
