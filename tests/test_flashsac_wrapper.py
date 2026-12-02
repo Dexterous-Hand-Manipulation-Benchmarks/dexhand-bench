@@ -319,11 +319,23 @@ def test_per_env_log_statistics_skip_non_finite_entries_and_report_their_share()
         "one": torch.tensor([nan]),
     }
     summary = flash_dex.summarize_per_env(log)
-    assert summary.pop("one") is log["one"]
     assert summary == {
         "env/r": 2.0, "env/r_std": 1.0, "env/r_min": 1.0, "env/r_max": 3.0, "env/r_nonfinite_frac": 0.5,
-        "env/all_nan_nonfinite_frac": 1.0,
+        "env/all_nan_nonfinite_frac": 1.0, "env/one_nonfinite_frac": 1.0,
     }
+
+
+def test_a_single_env_logs_the_same_names_as_many_envs():
+    summary = flash_dex.summarize_per_env({"task_rew": torch.tensor([2.5])})
+    assert summary == {
+        "env/task_rew": 2.5, "env/task_rew_std": 0.0, "env/task_rew_min": 2.5, "env/task_rew_max": 2.5,
+        "env/task_rew_nonfinite_frac": 0.0,
+    }
+
+
+def test_an_empty_per_env_tensor_fails_loudly():
+    with pytest.raises(ValueError, match="task_rew.*empty"):
+        flash_dex.summarize_per_env({"task_rew": torch.empty(0)})
 
 
 def test_step_reports_the_summarized_dexmachina_log():
