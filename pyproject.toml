@@ -57,6 +57,7 @@ reppo = [
 # Our own PPO (algorithms/dexhand-ppo), replacing the rl_games baseline below.
 dexhand-ppo = [
     "dexhand-ppo",
+    "dexjoco-bench",
     "torch==2.5.1",
 ]
 # dexmachina's own rl_games PPO baseline.
