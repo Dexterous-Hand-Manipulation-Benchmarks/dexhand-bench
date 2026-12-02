@@ -297,8 +297,9 @@ def test_per_env_log_values_become_mean_std_min_and_max_under_the_logged_names()
     # mean 3, population variance (4 + 1 + 0 + 9) / 4 = 3.5; pos_dist is mapped to env/pos_dist
     assert summary == {
         "env/task_rew": 3.0, "env/task_rew_std": pytest.approx(3.5**0.5),
-        "env/task_rew_min": 1.0, "env/task_rew_max": 6.0,
+        "env/task_rew_min": 1.0, "env/task_rew_max": 6.0, "env/task_rew_nonfinite_frac": 0.0,
         "env/pos_dist": 1.0, "env/pos_dist_std": 1.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 2.0,
+        "env/pos_dist_nonfinite_frac": 0.0,
         "contact_force": 0.5,
     }
 
@@ -336,7 +337,10 @@ def test_step_reports_the_summarized_dexmachina_log():
     env.vec_env.step = step_with_log
     env.reset()
     *_, infos = env.step(torch.zeros(2, 2))
-    expected = {"env/task_rew": 3.0, "env/task_rew_std": 1.0, "env/task_rew_min": 2.0, "env/task_rew_max": 4.0}
+    expected = {
+        "env/task_rew": 3.0, "env/task_rew_std": 1.0, "env/task_rew_min": 2.0, "env/task_rew_max": 4.0,
+        "env/task_rew_nonfinite_frac": 0.0,
+    }
     assert infos["episode_info"] == expected
 
 
@@ -357,6 +361,7 @@ def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
     assert payload == {
         "global/env_step": 7,
         "env/task_rew": 2.0, "env/task_rew_std": 1.0, "env/task_rew_min": 1.0, "env/task_rew_max": 3.0,
+        "env/task_rew_nonfinite_frac": 0.0,
         "env/pos_dist": 0.0, "env/pos_dist_std": 0.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 0.0,
         "env/pos_dist_nonfinite_frac": 0.5,
     }
