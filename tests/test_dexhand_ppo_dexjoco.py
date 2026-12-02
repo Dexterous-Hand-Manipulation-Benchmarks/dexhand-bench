@@ -13,7 +13,8 @@ import torch
 
 dexjoco = pytest.importorskip("dexhand_ppo.envs.dexjoco", reason="needs the dexhand-ppo extra")
 fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
-from dexhand_ppo import storage, train as train_module  # noqa: E402
+from dexhand_ppo import storage  # noqa: E402
+from dexhand_ppo import train as train_module  # noqa: E402
 from dexhand_ppo.config import register_configs  # noqa: E402
 from dexhand_ppo.ppo import PPO  # noqa: E402
 from dexhand_ppo.storage import compute_gae, step_targets  # noqa: E402
