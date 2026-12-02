@@ -325,6 +325,11 @@ def test_per_env_log_statistics_skip_non_finite_entries_and_report_their_share()
     }
 
 
+def test_the_nonfinite_share_is_exact_for_one_of_three_entries():
+    summary = flash_dex.summarize_per_env({"task_rew": torch.tensor([1.0, float("nan"), 2.0])})
+    assert summary["env/task_rew_nonfinite_frac"] == 1 / 3
+
+
 def test_a_single_env_logs_the_same_names_as_many_envs():
     summary = flash_dex.summarize_per_env({"task_rew": torch.tensor([2.5])})
     assert summary == {
