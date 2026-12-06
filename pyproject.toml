@@ -31,7 +31,7 @@ dependencies = [
 # wandb, jax), so only one can be installed at a time; see [tool.uv].conflicts.
 flashsac = [
     "flashrl",
-    "dexjoco-bench",
+    "dexjoco-env",
     "torch==2.5.1",
 ]
 fasttd3 = [
@@ -57,7 +57,7 @@ reppo = [
 # Our own PPO (algorithms/dexhand-ppo), replacing the rl_games baseline below.
 dexhand-ppo = [
     "dexhand-ppo",
-    "dexjoco-bench",
+    "dexjoco-env",
     "torch==2.5.1",
 ]
 # dexmachina's own rl_games PPO baseline.
@@ -119,7 +119,7 @@ conflicts = [
 [tool.uv.sources]
 genesis-world = { path = "environments/Genesis", editable = true }
 dexmachina = { path = "environments/dexmachina", editable = true }
-dexjoco-bench = { path = "environments/dexjoco", editable = true }
+dexjoco-env = { path = "environments/dexjoco", editable = true }
 flashrl = { path = "algorithms/FlashSAC", editable = true }
 fast-td3 = { path = "algorithms/FastTD3", editable = true }
 reppo = { path = "algorithms/reppo", editable = true }

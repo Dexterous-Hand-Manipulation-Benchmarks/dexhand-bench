@@ -1,4 +1,4 @@
-"""FlashSAC's DexJoCo adapter against dexjoco_bench's fake simulation (no MuJoCo)."""
+"""FlashSAC's DexJoCo adapter against dexjoco_env's fake simulation (no MuJoCo)."""
 
 import dataclasses
 import json
@@ -15,7 +15,7 @@ from omegaconf import OmegaConf
 
 flash_dexjoco = pytest.importorskip("flash_rl.envs.dexjoco", reason="needs the flashsac extra")
 flash_envs = pytest.importorskip("flash_rl.envs")
-fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
 hydra = pytest.importorskip("hydra")
 
 CONFIG_DIR = str(Path(__file__).parents[1] / "algorithms/FlashSAC/configs")
@@ -40,8 +40,8 @@ MUJOCO_PROBE = """
 import json
 import sys
 import torch
-from dexjoco_bench.fake_sim import FakeFactory, fake_spec
-from dexjoco_bench.pool import DexJocoVecEnv
+from dexjoco_env.fake_sim import FakeFactory, fake_spec
+from dexjoco_env.pool import DexJocoVecEnv
 from flash_rl.envs.dexjoco import DexJocoEnvConfig, DexJocoFlashSACWrapper
 
 config = DexJocoEnvConfig.from_hydra(json.loads(sys.argv[1]))
@@ -64,7 +64,7 @@ def make_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Any]]:
 
     def make(success_step: int | None = None, **config_overrides: Any) -> Any:
         monkeypatch.setattr(
-            "dexjoco_bench.simulation.UpstreamFactory",
+            "dexjoco_env.simulation.UpstreamFactory",
             lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), success_step=success_step),
         )
         config = flash_dexjoco.DexJocoEnvConfig.from_hydra({**HYDRA_KWARGS, **config_overrides})
@@ -197,7 +197,7 @@ def test_create_envs_builds_the_training_env_and_an_evaluator_that_does_not_shar
 ) -> None:
     monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        "dexjoco_bench.simulation.UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec())
+        "dexjoco_env.simulation.UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec())
     )
     kwargs = {key: HYDRA_KWARGS[key] for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout")}
     train_env, eval_env, record_env = flash_envs.create_envs(

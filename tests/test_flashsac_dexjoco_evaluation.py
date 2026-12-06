@@ -17,11 +17,11 @@ from test_flashsac_train_loop import NUM_ENVS, train_run  # noqa: F401  (a fixtu
 flash_dexjoco = pytest.importorskip("flash_rl.envs.dexjoco", reason="needs the flashsac extra")
 flash_envs = pytest.importorskip("flash_rl.envs")
 flash_evaluation = pytest.importorskip("flash_rl.evaluation")
-fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
-eval_protocol = pytest.importorskip("dexjoco_bench.eval_protocol")
-dexjoco_evaluation = pytest.importorskip("dexjoco_bench.evaluation")
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
+eval_protocol = pytest.importorskip("dexjoco_env.eval_protocol")
+dexjoco_evaluation = pytest.importorskip("dexjoco_env.evaluation")
 GlobalHydra = pytest.importorskip("hydra.core.global_hydra").GlobalHydra
-import dexjoco_bench  # noqa: E402
+import dexjoco_env  # noqa: E402
 
 FLASHSAC_DIR = Path(__file__).parents[1] / "algorithms/FlashSAC"
 PROTOCOL_SCENES = 150
@@ -37,8 +37,8 @@ SUCCESS_STEP = 2
 NUM_EVAL_ENVS = 2
 SHA_LENGTH = 40
 editable_install = pytest.mark.skipif(
-    not (Path(dexjoco_bench.__file__).parents[2] / ".git").exists(),
-    reason="reads the commit of dexjoco_bench's checkout, so needs an editable install (--with-editable)",
+    not (Path(dexjoco_env.__file__).parents[2] / ".git").exists(),
+    reason="reads the commit of dexjoco_env's checkout, so needs an editable install (--with-editable)",
 )
 GENESIS_BLOCKER = """
 import importlib.util, sys
@@ -67,16 +67,16 @@ class ConstantAgent:
 def fake_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake task has no protocol entry: its test and validation scenes are made up here."""
     test_scenes = tuple(eval_protocol.EvalScene(TEST_SEED_START + index, index) for index in range(PROTOCOL_SCENES))
-    monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", lambda task: test_scenes)
+    monkeypatch.setattr("dexjoco_env.eval_protocol.eval_scenes", lambda task: test_scenes)
     monkeypatch.setattr(
-        "dexjoco_bench.eval_protocol.validation_scenes",
+        "dexjoco_env.eval_protocol.validation_scenes",
         lambda task, count: tuple(
             eval_protocol.EvalScene(VALIDATION_SEED_START + index, VALIDATION_SEED_START + index)
             for index in range(count)
         ),
     )
     monkeypatch.setattr(
-        "dexjoco_bench.simulation.UpstreamFactory",
+        "dexjoco_env.simulation.UpstreamFactory",
         lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), success_step=SUCCESS_STEP),
     )
 
@@ -91,7 +91,7 @@ def evaluated_scenes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
         played.append(tuple(scenes))
         return real_evaluate(env, policy, scenes)
 
-    monkeypatch.setattr("dexjoco_bench.evaluation.evaluate", recording_evaluate)
+    monkeypatch.setattr("dexjoco_env.evaluation.evaluate", recording_evaluate)
     return played
 
 
@@ -174,7 +174,7 @@ def test_a_missing_protocol_file_names_the_editable_install(monkeypatch: pytest.
     def missing(task: str) -> None:
         raise FileNotFoundError("eval_protocol.json")
 
-    monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", missing)
+    monkeypatch.setattr("dexjoco_env.eval_protocol.eval_scenes", missing)
     with pytest.raises(RuntimeError, match="installed editable"):
         flash_dexjoco.DexJocoEvaluator(make_config(), "cpu").test_scenes()
 
@@ -214,14 +214,14 @@ def test_a_null_num_eval_envs_is_refused_with_the_fix() -> None:
 
 
 def test_dirty_dexjoco_code_refuses_the_run_and_names_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    from dexjoco_bench.version import CheckoutState  # noqa: PLC0415
+    from dexjoco_env.version import CheckoutState  # noqa: PLC0415
 
     def state(uncommitted: tuple[str, ...]) -> Any:
         return CheckoutState("a" * SHA_LENGTH, "b" * SHA_LENGTH, "b" * SHA_LENGTH, uncommitted, True)
 
-    monkeypatch.setattr(flash_dexjoco, "dexjoco_bench_states", lambda worker_python: state(()))
+    monkeypatch.setattr(flash_dexjoco, "dexjoco_env_states", lambda worker_python: state(()))
     flash_dexjoco.refuse_dirty_dexjoco(sys.executable)
-    monkeypatch.setattr(flash_dexjoco, "dexjoco_bench_states", lambda worker_python: state((" M src/x.py",)))
+    monkeypatch.setattr(flash_dexjoco, "dexjoco_env_states", lambda worker_python: state((" M src/x.py",)))
     with pytest.raises(RuntimeError, match=r"(?s)uncommitted change:  M src/x.py.*--allow-dirty-dexjoco"):
         flash_dexjoco.refuse_dirty_dexjoco(sys.executable)
 
@@ -333,18 +333,18 @@ def test_train_run_evaluates_on_its_own_pool_and_writes_the_run_files(
 
 @editable_install
 def test_the_workers_checkout_is_the_clients_and_a_different_one_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    state = flash_dexjoco.dexjoco_bench_states(sys.executable)
+    state = flash_dexjoco.dexjoco_env_states(sys.executable)
     assert len(state.head) == SHA_LENGTH and state.simulator_has_exactly_our_patches
 
     real_run = subprocess.run
 
     def run(command: list[str], *args: Any, **kwargs: Any) -> Any:
         result = real_run(command, *args, **kwargs)
-        if "dexjoco_bench.version" in command:
+        if "dexjoco_env.version" in command:
             other = {**json.loads(result.stdout), "simulator_head": "0" * SHA_LENGTH}
             return subprocess.CompletedProcess(command, 0, json.dumps(other), "")
         return result
 
     monkeypatch.setattr(flash_dexjoco.subprocess, "run", run)
     with pytest.raises(RuntimeError, match="same commit and simulator"):
-        flash_dexjoco.dexjoco_bench_states(sys.executable)
+        flash_dexjoco.dexjoco_env_states(sys.executable)

@@ -675,7 +675,7 @@ dependencies = [
 [package.optional-dependencies]
 dexhand-ppo = [
     { name = "dexhand-ppo", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
-    { name = "dexjoco-bench", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
+    { name = "dexjoco-env", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
     { name = "torch", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
 ]
 fasttd3 = [
@@ -696,7 +696,7 @@ fasttd3 = [
     { name = "tyro", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
 ]
 flashsac = [
-    { name = "dexjoco-bench", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
+    { name = "dexjoco-env", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
     { name = "flashrl", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
     { name = "torch", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'darwin'" },
 ]
@@ -722,8 +722,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "dexhand-ppo", marker = "extra == 'dexhand-ppo'", editable = "algorithms/dexhand-ppo" },
-    { name = "dexjoco-bench", marker = "extra == 'dexhand-ppo'", editable = "environments/dexjoco" },
-    { name = "dexjoco-bench", marker = "extra == 'flashsac'", editable = "environments/dexjoco" },
+    { name = "dexjoco-env", marker = "extra == 'dexhand-ppo'", editable = "environments/dexjoco" },
+    { name = "dexjoco-env", marker = "extra == 'flashsac'", editable = "environments/dexjoco" },
     { name = "dexmachina", editable = "environments/dexmachina" },
     { name = "fast-td3", marker = "extra == 'fasttd3'", editable = "algorithms/FastTD3" },
     { name = "flashrl", marker = "extra == 'flashsac'", editable = "algorithms/FlashSAC" },
@@ -803,7 +803,7 @@ dev = [
 ]
 
 [[package]]
-name = "dexjoco-bench"
+name = "dexjoco-env"
 version = "0.1.0"
 source = { editable = "environments/dexjoco" }
 dependencies = [

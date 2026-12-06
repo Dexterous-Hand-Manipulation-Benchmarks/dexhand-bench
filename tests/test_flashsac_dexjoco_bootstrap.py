@@ -18,7 +18,7 @@ from test_flashsac_train_loop import NUM_ENVS, TINY_RUN_OVERRIDES, train_run  # 
 
 flash_dexjoco = pytest.importorskip("flash_rl.envs.dexjoco", reason="needs the flashsac extra")
 flash_envs = pytest.importorskip("flash_rl.envs")
-fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
 update = pytest.importorskip("flash_rl.agents.flashSAC.update")
 logger_module = pytest.importorskip("flash_rl.common.logger")
 GlobalHydra = pytest.importorskip("hydra.core.global_hydra").GlobalHydra
@@ -130,7 +130,7 @@ def run_dexjoco(train_run: Any, monkeypatch: pytest.MonkeyPatch) -> Generator[Ca
 
         monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
         monkeypatch.setattr(
-            "dexjoco_bench.simulation.UpstreamFactory",
+            "dexjoco_env.simulation.UpstreamFactory",
             lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), **factory_kwargs),
         )
         make_dexjoco_env = flash_dexjoco.make_dexjoco_env
@@ -161,7 +161,7 @@ def run_dexjoco(train_run: Any, monkeypatch: pytest.MonkeyPatch) -> Generator[Ca
         monkeypatch.setattr(module, "create_agent", keep_agent)
         monkeypatch.setattr(module, "create_logger", lambda cfg: logger)
         monkeypatch.setattr(module, "evaluate", lambda *args: {})
-        # These need an editable install of dexjoco_bench; the evaluation test runs them for real.
+        # These need an editable install of dexjoco_env; the evaluation test runs them for real.
         monkeypatch.setattr(module, "save_dexjoco_run_files", lambda *args: None)
         monkeypatch.setattr(module, "refuse_dirty_dexjoco", lambda *args: None)
         monkeypatch.setattr(module, "evaluate_dexjoco_final", lambda *args: {})
