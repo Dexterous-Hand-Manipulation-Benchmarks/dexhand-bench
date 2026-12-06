@@ -162,6 +162,7 @@ include = [
     "src",
     "tests",
     "packages/vecenv_contract/src",
+    "algorithms/FlashSAC/train.py",
     "algorithms/FlashSAC/eval_dexmachina.py",
     "algorithms/FlashSAC/check_curriculum.py",
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
