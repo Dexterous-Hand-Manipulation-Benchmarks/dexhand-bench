@@ -1,7 +1,7 @@
-from types import SimpleNamespace
 from typing import Any
 
 import torch
+from dexmachina.envs.vec_env import EndCauses
 
 
 class FakeDexEnv:
@@ -79,7 +79,12 @@ class FakeDexVecEnv:
     def step(self, actions):
         observations, reward, terminated, _, _ = self.env.step(actions)
         final_obs = torch.where(terminated[:, None], self._final_obs, observations["policy"])
-        info = {"final_obs": final_obs, "log": {}, "end_cause": SimpleNamespace(nan=self.nan_ends.clone())}
+        no_ends = torch.zeros_like(self.nan_ends)
+        end_cause = EndCauses(
+            demo_end=no_ends, dropped=no_ends, early_reset=no_ends, maniptrans=no_ends,
+            nan=self.nan_ends.clone(), chunk_timeout=no_ends,
+        )  # fmt: skip
+        info = {"final_obs": final_obs, "log": {}, "end_cause": end_cause}
         return observations["policy"].clone(), reward.clone(), terminated, torch.zeros_like(terminated), info
 
     def close(self):

@@ -56,6 +56,16 @@ def test_evaluating_does_not_step_the_training_env(monkeypatch):
     assert record_env is not train_env
 
 
+def test_create_envs_requires_the_non_finite_reward_policy(monkeypatch):
+    monkeypatch.setattr("genesis.init", lambda **_: None)
+    monkeypatch.setattr(flash_dex, "make_dexmachina_env", lambda *args: _train_vec_env())
+    with pytest.raises(ValueError, match="env.nonfinite_reward is not set"):
+        flash_envs.create_envs(
+            env_type="dexmachina", seed=0, env_name="", num_train_envs=TRAIN_ENVS, num_eval_envs=None,
+            num_record_envs=None, rescale_action=None, max_episode_steps=None, rl_device="cpu",
+        )
+
+
 @pytest.mark.parametrize(("agent_load_path", "buffer_load_path"), [("agent", None), (None, "buffer")])
 def test_loading_into_a_run_with_the_fixed_schedule_is_refused(agent_load_path, buffer_load_path):
     vec_env = _train_vec_env(SimpleNamespace(curr_schedule="fixed"))

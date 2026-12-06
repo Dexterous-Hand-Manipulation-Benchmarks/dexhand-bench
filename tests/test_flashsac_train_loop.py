@@ -45,9 +45,8 @@ TINY_RUN_OVERRIDES = [
 
 
 class RecordingLogger:
-    run = SimpleNamespace(id="run-id-1234", summary={})
-
     def __init__(self) -> None:
+        self.run = SimpleNamespace(id="run-id-1234", summary={})
         self.updates: list[dict[str, Any]] = []
         self.logged_steps: list[int] = []
         self.transitions: list[dict[str, Any]] = []
@@ -209,7 +208,7 @@ def test_the_running_total_is_in_the_wandb_summary(train_run: TrainRun, monkeypa
     monkeypatch.setattr(train_run.module, "WandbTrainerLogger", RecordingLogger)
     train_run.rewards = [1.0, float("inf")]
     train_run.run([])
-    assert RecordingLogger.run.summary["train/nonfinite_reward_count_total"] == NUM_INTERACTION_STEPS
+    assert train_run.logger.run.summary["train/nonfinite_reward_count_total"] == NUM_INTERACTION_STEPS
 
 
 def test_the_wandb_run_id_is_saved_in_the_run_directory(train_run: TrainRun, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -217,7 +216,7 @@ def test_the_wandb_run_id_is_saved_in_the_run_directory(train_run: TrainRun, mon
     train_run.run([])
     run_dirs = list((train_run.directory / "models").glob("*/*/*/*/seed*"))
     assert len(run_dirs) == 1
-    assert (run_dirs[0] / flash_dex.WANDB_RUN_ID_FILENAME).read_text().strip() == RecordingLogger.run.id
+    assert (run_dirs[0] / flash_dex.WANDB_RUN_ID_FILENAME).read_text().strip() == train_run.logger.run.id
 
 
 def test_a_finished_training_leaves_the_completion_marker(train_run: TrainRun) -> None:

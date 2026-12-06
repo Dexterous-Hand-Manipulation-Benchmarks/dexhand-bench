@@ -15,6 +15,7 @@ from conftest import flashsac_env_kwargs, load_golden
 from fakes import FakeDexEnv, FakeDexVecEnv
 
 flash_dex = pytest.importorskip("flash_rl.envs.dexmachina", reason="needs the flashsac extra")
+nonfinite = pytest.importorskip("flash_rl.envs.nonfinite_reward", reason="needs the flashsac extra")
 OmegaConf = pytest.importorskip("omegaconf").OmegaConf
 gym = pytest.importorskip("gymnasium")
 create_agent = pytest.importorskip("flash_rl.agents").create_agent
@@ -85,7 +86,8 @@ def _save_run(run_dir: Path, normalize_observation: bool = True, use_compile: bo
             *CPU_AGENT_OVERRIDES,
         ],
     )
-    flash_dex.save_run_files(cfg, flash_dex.GenesisFlashSACWrapper(vec, flash_dex.NonfiniteReward.ZERO, rl_device=CPU), run_dir)
+    env = flash_dex.GenesisFlashSACWrapper(vec, flash_dex.NonfiniteReward.ZERO, rl_device=CPU)
+    flash_dex.save_run_files(cfg, env, run_dir)
     agent = create_agent(
         observation_space=gym.spaces.Box(-float("inf"), float("inf"), (meta["obs_dim"],), dtype="float32"),
         action_space=gym.spaces.Box(-1.0, 1.0, (meta["action_dim"],), dtype="float32"),
@@ -393,10 +395,27 @@ def test_benchmark_arguments_are_refused_with_the_old_protocol():
         eval_dexmachina.main(["--checkpoint_path", "step1", "--old-protocol", "--eval-seed", "3"])
 
 
-def test_a_saved_config_without_the_non_finite_reward_policy_still_builds_the_evaluation_env():
-    from flash_rl.envs.nonfinite_reward import NonfiniteReward
+def test_the_old_protocol_builds_its_envs_with_the_evaluations_non_finite_reward_policy(monkeypatch):
+    saved = OmegaConf.create({"env": {"env_type": "dexmachina", "hand": "allegro_hand"}})
+    built: list[dict[str, Any]] = []
 
+    class _Stop(Exception):
+        pass
+
+    def stop_at_create_envs(**kwargs):
+        built.append(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(eval_dexmachina, "compose_eval_config", lambda *args: (saved, 1))
+    monkeypatch.setattr(eval_dexmachina, "create_envs", stop_at_create_envs)
+    args = SimpleNamespace(video=False, config_path=".", config_name="config", overrides=[])
+    with pytest.raises(_Stop):
+        eval_dexmachina.run_old_protocol(args)
+    assert nonfinite.NonfiniteReward.from_hydra(built[0]) is nonfinite.NonfiniteReward.ZERO
+
+
+def test_a_saved_config_without_the_non_finite_reward_policy_still_builds_the_evaluation_env():
     saved = OmegaConf.create({"env_type": "dexmachina", "hand": "allegro_hand"})
     kwargs = eval_dexmachina.eval_env_kwargs(saved)
-    assert NonfiniteReward.from_hydra(kwargs) is NonfiniteReward.ZERO
+    assert nonfinite.NonfiniteReward.from_hydra(kwargs) is nonfinite.NonfiniteReward.ZERO
     assert kwargs["hand"] == "allegro_hand"

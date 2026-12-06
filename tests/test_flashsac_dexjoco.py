@@ -193,6 +193,21 @@ def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value
         wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
 
 
+def test_non_finite_observations_are_refused_although_the_reward_policy_is_zero(make_env: Any) -> None:
+    wrapper = make_env(nonfinite_reward="zero")
+    wrapper.reset()
+    real_step = wrapper.pool.step
+
+    def poisoned_step(actions: torch.Tensor) -> tuple[Any, ...]:
+        obs, reward, terminated, truncated, info = real_step(actions)
+        obs[0, 0] = float("nan")
+        return obs, reward, terminated, truncated, info
+
+    wrapper.pool.step = poisoned_step
+    with pytest.raises(ValueError, match="obs: envs 0"):
+        wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+
+
 def test_a_non_finite_reward_is_refused_with_the_env_ids_and_the_flag(wrapper: Any) -> None:
     wrapper.reset()
     real_step = wrapper.pool.step
@@ -205,6 +220,19 @@ def test_a_non_finite_reward_is_refused_with_the_env_ids_and_the_flag(wrapper: A
     wrapper.pool.step = poisoned_step
     with pytest.raises(ValueError, match=r"reward: envs 1\).*env.nonfinite_reward=zero"):
         wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+
+
+def test_create_envs_requires_the_non_finite_reward_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("flash_rl.envs.mp.set_start_method", lambda *args, **kwargs: None)
+    kwargs = {
+        key: HYDRA_KWARGS[key] for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout")
+    }
+    with pytest.raises(ValueError, match="env.nonfinite_reward is not set"):
+        flash_envs.create_envs(
+            env_type="dexjoco", seed=SEED, env_name="dexjoco/fake", num_train_envs=NUM_ENVS, num_eval_envs=1,
+            num_record_envs=1, rescale_action=None, max_episode_steps=None, rl_device="cpu", n_step=1,
+            use_effective_gamma=True, **kwargs,
+        )  # fmt: skip
 
 
 def test_create_envs_builds_the_training_env_and_an_evaluator_that_does_not_share_it(
