@@ -46,7 +46,7 @@ def test_evaluating_does_not_step_the_training_env(monkeypatch):
 
     train_env, eval_env, record_env = flash_envs.create_envs(
         env_type="dexmachina", seed=0, env_name="", num_train_envs=TRAIN_ENVS, num_eval_envs=None,
-        num_record_envs=None, rescale_action=None, max_episode_steps=None, rl_device="cpu",
+        num_record_envs=None, rescale_action=None, max_episode_steps=None, rl_device="cpu", nonfinite_reward="zero",
     )
     train_env.reset()
     evaluation.evaluate(ZeroActionAgent(), eval_env, EPISODES, "dexmachina")
@@ -59,7 +59,7 @@ def test_evaluating_does_not_step_the_training_env(monkeypatch):
 @pytest.mark.parametrize(("agent_load_path", "buffer_load_path"), [("agent", None), (None, "buffer")])
 def test_loading_into_a_run_with_the_fixed_schedule_is_refused(agent_load_path, buffer_load_path):
     vec_env = _train_vec_env(SimpleNamespace(curr_schedule="fixed"))
-    env = flash_dex.GenesisFlashSACWrapper(vec_env, rl_device="cpu")
+    env = flash_dex.GenesisFlashSACWrapper(vec_env, flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
     with pytest.raises(ValueError, match="which a new run starts at 0"):
         flash_dex.refuse_resume_with_fixed_schedule(env, agent_load_path, buffer_load_path)
     flash_dex.refuse_resume_with_fixed_schedule(env, None, None)

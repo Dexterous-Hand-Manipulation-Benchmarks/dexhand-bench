@@ -45,7 +45,7 @@ TINY_RUN_OVERRIDES = [
 
 
 class RecordingLogger:
-    run = SimpleNamespace(id="run-id-1234")
+    run = SimpleNamespace(id="run-id-1234", summary={})
 
     def __init__(self) -> None:
         self.updates: list[dict[str, Any]] = []
@@ -71,6 +71,7 @@ class EpisodeInfoVecEnv(FakeDexVecEnv):
 
 class TrainRun:
     def __init__(self, module: Any, logger: RecordingLogger, directory: Path) -> None:
+        self.rewards: list[float] | None = None  # the fake env's reward per env; None: 1.0 everywhere
         self.module = module
         self.logger = logger
         self.directory = directory
@@ -100,9 +101,14 @@ def train_run(
 
     logger = RecordingLogger()
 
+    run = TrainRun(module, logger, tmp_path)
+
     def create_fake_envs(**_: Any) -> tuple[Any, Any, Any]:
+        raw = FakeDexEnv(num_envs=NUM_ENVS, episode_length=3)
+        if run.rewards is not None:
+            raw.reward = torch.tensor(run.rewards)
         env = flash_dex.GenesisFlashSACWrapper(
-            EpisodeInfoVecEnv(FakeDexEnv(num_envs=NUM_ENVS, episode_length=3)), rl_device="cpu"
+            EpisodeInfoVecEnv(raw), flash_dex.NonfiniteReward.ZERO, rl_device="cpu"
         )
         return env, env, env
 
@@ -132,7 +138,7 @@ def train_run(
         monkeypatch.setattr(module, check, lambda *args: None)
     monkeypatch.setattr(module, "check_curriculum_saw_the_trained_steps", lambda *args: None)
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "train.py")])
-    return TrainRun(module, logger, tmp_path)
+    return run
 
 
 def test_episode_info_enters_the_averages_once_per_step(train_run: TrainRun) -> None:
@@ -178,6 +184,32 @@ def test_a_finished_episodes_next_observation_is_the_one_before_the_reset(train_
         expected = transition["observation"] + 1
         assert (transition["next_observation"] == expected).all()
     assert any(transition["terminated"].any() for transition in transitions)
+
+
+def test_non_finite_rewards_are_stored_as_zero_with_the_done_flags_unchanged(train_run: TrainRun) -> None:
+    train_run.rewards = [1.0, float("inf")]
+    train_run.run([])
+    transitions = train_run.logger.transitions
+    assert len(transitions) == NUM_INTERACTION_STEPS
+    for transition in transitions:
+        assert transition["reward"].tolist() == [1.0, 0.0]
+    assert any(transition["terminated"].any() for transition in transitions)
+
+
+def test_the_non_finite_counts_are_logged_per_interval_with_the_running_total(train_run: TrainRun) -> None:
+    train_run.rewards = [1.0, float("inf")]
+    train_run.run([])
+    logged = [update for update in train_run.logger.updates if "train/nonfinite_reward_count" in update]
+    interval_steps = 4  # logging_per_interaction_step in TINY_RUN_OVERRIDES
+    assert [update["train/nonfinite_reward_count"] for update in logged] == [interval_steps] * 3
+    assert [update["train/nonfinite_reward_count_total"] for update in logged] == [4, 8, 12]
+
+
+def test_the_running_total_is_in_the_wandb_summary(train_run: TrainRun, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(train_run.module, "WandbTrainerLogger", RecordingLogger)
+    train_run.rewards = [1.0, float("inf")]
+    train_run.run([])
+    assert RecordingLogger.run.summary["train/nonfinite_reward_count_total"] == NUM_INTERACTION_STEPS
 
 
 def test_the_wandb_run_id_is_saved_in_the_run_directory(train_run: TrainRun, monkeypatch: pytest.MonkeyPatch) -> None:

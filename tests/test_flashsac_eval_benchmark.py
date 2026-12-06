@@ -85,7 +85,7 @@ def _save_run(run_dir: Path, normalize_observation: bool = True, use_compile: bo
             *CPU_AGENT_OVERRIDES,
         ],
     )
-    flash_dex.save_run_files(cfg, flash_dex.GenesisFlashSACWrapper(vec, rl_device=CPU), run_dir)
+    flash_dex.save_run_files(cfg, flash_dex.GenesisFlashSACWrapper(vec, flash_dex.NonfiniteReward.ZERO, rl_device=CPU), run_dir)
     agent = create_agent(
         observation_space=gym.spaces.Box(-float("inf"), float("inf"), (meta["obs_dim"],), dtype="float32"),
         action_space=gym.spaces.Box(-1.0, 1.0, (meta["action_dim"],), dtype="float32"),
@@ -391,3 +391,12 @@ def test_the_eval_seed_is_set_after_the_env_is_built(tmp_path, monkeypatch):
 def test_benchmark_arguments_are_refused_with_the_old_protocol():
     with pytest.raises(SystemExit, match="--eval-seed only apply to the default evaluation"):
         eval_dexmachina.main(["--checkpoint_path", "step1", "--old-protocol", "--eval-seed", "3"])
+
+
+def test_a_saved_config_without_the_non_finite_reward_policy_still_builds_the_evaluation_env():
+    from flash_rl.envs.nonfinite_reward import NonfiniteReward
+
+    saved = OmegaConf.create({"env_type": "dexmachina", "hand": "allegro_hand"})
+    kwargs = eval_dexmachina.eval_env_kwargs(saved)
+    assert NonfiniteReward.from_hydra(kwargs) is NonfiniteReward.ZERO
+    assert kwargs["hand"] == "allegro_hand"

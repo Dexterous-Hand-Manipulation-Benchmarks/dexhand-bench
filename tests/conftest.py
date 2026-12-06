@@ -40,7 +40,11 @@ def flashsac_env_kwargs(recorded):
     import yaml  # optional dependency (flashsac extra); only the flashsac tests call this
 
     env_config = yaml.safe_load(FLASHSAC_ENV_CONFIG.read_text())["env"]
-    return {**recorded, "max_epochs": env_config["max_epochs"]}
+    return {
+        **recorded,
+        "max_epochs": env_config["max_epochs"],
+        "nonfinite_reward": env_config["nonfinite_reward"],
+    }
 
 
 def assert_close(actual, expected, what):

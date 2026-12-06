@@ -26,7 +26,7 @@ def test_rollout_matches_golden(reseed, isolated_hand_cfgs):
     kwargs = flashsac_env_kwargs(meta["env_kwargs"])
     reseed(meta["seed"])
     vec_env = flash_dex.make_dexmachina_env(meta["num_envs"], "cpu", kwargs, meta["seed"], kwargs["env_name"])
-    env = flash_dex.GenesisFlashSACWrapper(vec_env, rl_device="cpu")
+    env = flash_dex.GenesisFlashSACWrapper(vec_env, flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
 
     assert env.num_obs == meta["obs_dim"]
     assert env.num_actions == meta["action_dim"]

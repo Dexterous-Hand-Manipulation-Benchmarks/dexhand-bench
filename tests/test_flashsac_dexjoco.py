@@ -35,6 +35,7 @@ HYDRA_KWARGS: dict[str, Any] = {
     "num_train_envs": NUM_ENVS,
     "num_eval_envs": 1,
     "seed": SEED,
+    "nonfinite_reward": "raise",
 }
 MUJOCO_PROBE = """
 import json
@@ -174,7 +175,7 @@ def test_progress_without_a_value_does_not_count_as_an_episode(wrapper: Any) -> 
 
 
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
-@pytest.mark.parametrize("which", ["next observation", "final_obs"])
+@pytest.mark.parametrize("which", ["obs", "final_obs"])
 def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value: float) -> None:
     wrapper.reset()
     real_step = wrapper.pool.step
@@ -188,7 +189,21 @@ def test_non_finite_observations_are_refused(wrapper: Any, which: str, bad_value
         return obs, reward, terminated, truncated, info
 
     wrapper.pool.step = poisoned_step
-    with pytest.raises(ValueError, match=f"non-finite {which}"):
+    with pytest.raises(ValueError, match=f"{which}: envs 0"):
+        wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
+
+
+def test_a_non_finite_reward_is_refused_with_the_env_ids_and_the_flag(wrapper: Any) -> None:
+    wrapper.reset()
+    real_step = wrapper.pool.step
+
+    def poisoned_step(actions: torch.Tensor) -> tuple[Any, ...]:
+        obs, reward, terminated, truncated, info = real_step(actions)
+        reward[1] = float("nan")
+        return obs, reward, terminated, truncated, info
+
+    wrapper.pool.step = poisoned_step
+    with pytest.raises(ValueError, match=r"reward: envs 1\).*env.nonfinite_reward=zero"):
         wrapper.step(torch.zeros(NUM_ENVS, wrapper.num_actions))
 
 
@@ -199,7 +214,10 @@ def test_create_envs_builds_the_training_env_and_an_evaluator_that_does_not_shar
     monkeypatch.setattr(
         "dexjoco_env.simulation.UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec())
     )
-    kwargs = {key: HYDRA_KWARGS[key] for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout")}
+    kwargs = {
+        key: HYDRA_KWARGS[key]
+        for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout", "nonfinite_reward")
+    }
     train_env, eval_env, record_env = flash_envs.create_envs(
         env_type="dexjoco", seed=SEED, env_name="dexjoco/fake", num_train_envs=NUM_ENVS, num_eval_envs=1,
         num_record_envs=1, rescale_action=None, max_episode_steps=None, rl_device="cpu", n_step=1,

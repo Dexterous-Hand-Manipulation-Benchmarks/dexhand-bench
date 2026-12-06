@@ -167,6 +167,7 @@ include = [
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
     "algorithms/FlashSAC/flash_rl/envs/dexjoco.py",
     "algorithms/FlashSAC/flash_rl/envs/metric_names.py",
+    "algorithms/FlashSAC/flash_rl/envs/nonfinite_reward.py",
 ]
 strict = [
     "src",
@@ -176,6 +177,7 @@ strict = [
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
     "algorithms/FlashSAC/flash_rl/envs/dexjoco.py",
     "algorithms/FlashSAC/flash_rl/envs/metric_names.py",
+    "algorithms/FlashSAC/flash_rl/envs/nonfinite_reward.py",
 ]
 typeCheckingMode = "standard"
 # The path dependencies are editable installs, which the checker cannot follow.

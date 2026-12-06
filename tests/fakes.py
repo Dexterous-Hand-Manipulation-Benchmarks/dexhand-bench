@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -25,6 +26,7 @@ class FakeDexEnv:
         self.received_actions = None
         self._floating_camera: Any = None  # BaseEnv has none unless record_video is on
         self.dist = {"pos_dist": 0.01, "rot_dist": 0.1, "arti_dist": 0.05}
+        self.reward = torch.ones(num_envs)
         self.success = {key: torch.ones(num_envs, dtype=torch.bool) for key in ("success_2cm", "success_5cm")}
 
     def get_observations(self):
@@ -47,7 +49,7 @@ class FakeDexEnv:
         reset_ids = timeout.nonzero(as_tuple=False).squeeze(-1)
         if len(reset_ids) > 0:
             self.reset_idx(reset_ids)
-        return self.get_observations(), torch.ones(self.num_envs), timeout.clone(), timeout.clone(), {}
+        return self.get_observations(), self.reward.clone(), timeout.clone(), timeout.clone(), {}
 
 
 class FakeDexVecEnv:
@@ -61,6 +63,7 @@ class FakeDexVecEnv:
         self.env = env
         self.num_envs = env.num_envs
         self._final_obs = torch.zeros(env.num_envs, env.obs_dim)
+        self.nan_ends = torch.zeros(env.num_envs, dtype=torch.bool)  # the envs that end as a NaN state in a step
         original_reset_idx = env.reset_idx
 
         def reset_idx(env_idxs):
@@ -76,7 +79,7 @@ class FakeDexVecEnv:
     def step(self, actions):
         observations, reward, terminated, _, _ = self.env.step(actions)
         final_obs = torch.where(terminated[:, None], self._final_obs, observations["policy"])
-        info = {"final_obs": final_obs, "log": {}}
+        info = {"final_obs": final_obs, "log": {}, "end_cause": SimpleNamespace(nan=self.nan_ends.clone())}
         return observations["policy"].clone(), reward.clone(), terminated, torch.zeros_like(terminated), info
 
     def close(self):

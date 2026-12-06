@@ -24,7 +24,7 @@ assert BUDGET is not None
 
 def make(**kwargs):
     raw = FakeDexEnv(**kwargs)
-    return raw, flash_dex.GenesisFlashSACWrapper(FakeDexVecEnv(raw), rl_device="cpu")
+    return raw, flash_dex.GenesisFlashSACWrapper(FakeDexVecEnv(raw), flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
 
 
 def test_final_obs_is_the_pre_reset_observation():
@@ -210,7 +210,7 @@ def env_with_spec(num_envs):
     raw = FakeDexEnv()
     vec: Any = FakeDexVecEnv(raw)
     vec.spec, vec.reward_overrides = benchmark_spec_for("allegro_hand", "box-30-230", 0, num_envs), {}
-    return flash_dex.GenesisFlashSACWrapper(vec, rl_device="cpu")
+    return flash_dex.GenesisFlashSACWrapper(vec, flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
 
 
 # The smallest multiple of the env count that reaches the budget: what the loop needs to train it in full.
@@ -273,7 +273,7 @@ def test_run_files_round_trip(tmp_path):
     vec: Any = FakeDexVecEnv(raw)
     vec.spec = dataclasses.replace(EnvSpec(), hand="allegro_hand", use_rl_games=True)
     vec.reward_overrides = {"force_penalty": 0.1}
-    env = flash_dex.GenesisFlashSACWrapper(vec, rl_device="cpu")
+    env = flash_dex.GenesisFlashSACWrapper(vec, flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
     cfg = _composed_eval_config()
 
     flash_dex.save_run_files(cfg, env, tmp_path)

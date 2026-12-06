@@ -50,7 +50,7 @@ def train(monkeypatch):
     spec.loader.exec_module(module)
 
     def create_fake_envs(**_):
-        env = flash_dex.GenesisFlashSACWrapper(FakeDexVecEnv(ReseedingEnv()), rl_device="cpu")
+        env = flash_dex.GenesisFlashSACWrapper(FakeDexVecEnv(ReseedingEnv()), flash_dex.NonfiniteReward.ZERO, rl_device="cpu")
         return env, env, env
 
     monkeypatch.setattr(module, "create_envs", create_fake_envs)
