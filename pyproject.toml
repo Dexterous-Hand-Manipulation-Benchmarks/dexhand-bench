@@ -9,6 +9,7 @@ dependencies = [
     # Simulator and task suite (git submodules, installed editable).
     "genesis-world",
     "dexmachina",
+    "vecenv-contract",
     # Versions the seminar runs were produced with.
     "numpy==1.26.4",
     "taichi==1.7.3",
@@ -119,6 +120,7 @@ conflicts = [
 [tool.uv.sources]
 genesis-world = { path = "environments/Genesis", editable = true }
 dexmachina = { path = "environments/dexmachina", editable = true }
+vecenv-contract = { path = "packages/vecenv_contract", editable = true }
 dexjoco-env = { path = "environments/dexjoco", editable = true }
 flashrl = { path = "algorithms/FlashSAC", editable = true }
 fast-td3 = { path = "algorithms/FastTD3", editable = true }
