@@ -289,18 +289,18 @@ def test_run_files_round_trip(tmp_path):
 def test_per_env_log_values_become_mean_std_min_and_max_under_the_logged_names():
     log = {
         "task_rew": torch.tensor([1.0, 2.0, 3.0, 6.0]),
-        "pos_dist": torch.tensor([0.0, 2.0]),
+        "left_force": torch.tensor([0.0, 2.0]),
         "contact_force": 0.5,
         "episode_rew": torch.tensor([1.0, 2.0]),
     }
     summary = flash_dex.summarize_per_env(log)
     assert summary.pop("episode_rew") is log["episode_rew"]
-    # mean 3, population variance (4 + 1 + 0 + 9) / 4 = 3.5; pos_dist is mapped to env/pos_dist
+    # mean 3, population variance (4 + 1 + 0 + 9) / 4 = 3.5; left_force gets the env/ prefix
     assert summary == {
         "env/task_rew": 3.0, "env/task_rew_std": pytest.approx(3.5**0.5),
         "env/task_rew_min": 1.0, "env/task_rew_max": 6.0, "env/task_rew_nonfinite_frac": 0.0,
-        "env/pos_dist": 1.0, "env/pos_dist_std": 1.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 2.0,
-        "env/pos_dist_nonfinite_frac": 0.0,
+        "env/left_force": 1.0, "env/left_force_std": 1.0, "env/left_force_min": 0.0, "env/left_force_max": 2.0,
+        "env/left_force_nonfinite_frac": 0.0,
         "contact_force": 0.5,
     }
 
@@ -310,6 +310,21 @@ def test_logged_name_prefixes_only_keys_the_logger_would_drop():
     assert flash_dex.logged_name("pos_dist") == "env/pos_dist"
     assert flash_dex.logged_name("train/success_2cm") == "train/success_2cm"
     assert flash_dex.logged_name("grad/task") == "grad/task"
+
+
+def test_logged_name_refuses_a_training_key_that_would_land_under_an_eval_name():
+    for key in ("success_2cm", "success_5cm", "add", "eval/return"):
+        with pytest.raises(ValueError, match="eval/"):
+            flash_dex.logged_name(key)
+
+
+def test_per_env_summary_leaves_out_what_tracking_errors_reports():
+    tracked = {key: torch.tensor([0.0, 1.0]) for key in flash_dex.TRACKING_LOG_KEYS}
+    log = tracked | {"task_rew": torch.tensor([1.0, 3.0])}
+    assert set(flash_dex.TRACKING_LOG_KEYS) == {
+        "pos_dist", "rot_dist", "arti_dist", "success_2cm", "success_5cm", "keypoint_dist",
+    }
+    assert all(name.startswith("env/task_rew") for name in flash_dex.summarize_per_env(log))
 
 
 def test_per_env_log_statistics_skip_non_finite_entries_and_report_their_share():
@@ -372,7 +387,7 @@ def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
     logger._wandb, logger.start_time, logger.media_dict = cast(Any, fake_wandb), 0.0, {}
     logger.reset()
     nan = float("nan")
-    log = {"task_rew": torch.tensor([1.0, 3.0]), "pos_dist": torch.tensor([0.0, nan]), "grad/task": 0.1}
+    log = {"task_rew": torch.tensor([1.0, 3.0]), "hand_dist": torch.tensor([0.0, nan]), "grad/task": 0.1}
     logger.update_metric(**flash_dex.summarize_per_env(log))
     logger.log_metric(step=7)
     payload = {k: v for k, v in logged[0].items() if not k.startswith("global/wall")}
@@ -380,8 +395,8 @@ def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
         "global/env_step": 7,
         "env/task_rew": 2.0, "env/task_rew_std": 1.0, "env/task_rew_min": 1.0, "env/task_rew_max": 3.0,
         "env/task_rew_nonfinite_frac": 0.0,
-        "env/pos_dist": 0.0, "env/pos_dist_std": 0.0, "env/pos_dist_min": 0.0, "env/pos_dist_max": 0.0,
-        "env/pos_dist_nonfinite_frac": 0.5,
+        "env/hand_dist": 0.0, "env/hand_dist_std": 0.0, "env/hand_dist_min": 0.0, "env/hand_dist_max": 0.0,
+        "env/hand_dist_nonfinite_frac": 0.5,
     }
 
 

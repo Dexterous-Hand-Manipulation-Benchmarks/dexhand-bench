@@ -64,7 +64,7 @@ class RecordingLogger:
 class EpisodeInfoVecEnv(FakeDexVecEnv):
     def step(self, actions: torch.Tensor) -> tuple[Any, ...]:
         observations, reward, terminated, truncated, info = super().step(actions)
-        info["log"] = dict(EPISODE_INFO)
+        info["log"] = {**EPISODE_INFO, **self.env.rew_dict}  # per-env success flags and distances, as in dexmachina
         return observations, reward, terminated, truncated, info
 
 
@@ -152,7 +152,15 @@ def test_the_training_envs_success_rate_is_not_logged_under_an_eval_key(train_ru
     train_run.run([])
     logged_keys = {key for update in train_run.logger.updates for key in update}
     assert not {key for key in logged_keys if key.startswith("eval/")}  # evaluate() is faked to log nothing
-    assert {"train/success_2cm", "train/success_5cm"} <= logged_keys
+    assert {"train/success_2cm", "train/success_5cm", "env/pos_dist"} <= logged_keys
+
+
+def test_tracking_errors_are_logged_once_not_again_by_the_per_env_summary(train_run: TrainRun) -> None:
+    train_run.run([])
+    logged_keys = {key for update in train_run.logger.updates for key in update}
+    assert not {key for key in logged_keys if key.startswith(("env/pos_dist_", "env/success"))}
+    pos_dist_updates = [update for update in train_run.logger.updates if "env/pos_dist" in update]
+    assert len(pos_dist_updates) == NUM_INTERACTION_STEPS
 
 
 def saved_steps(train_run: TrainRun) -> list[str]:
