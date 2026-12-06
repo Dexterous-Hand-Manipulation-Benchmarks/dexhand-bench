@@ -375,9 +375,9 @@ def test_spaces_come_from_the_env_clips() -> None:
     pytest.importorskip("gymnasium", reason="gymnasium is optional")
     vec = _vec(FakeBaseEnv())
     assert vec.single_observation_space.shape == (OBS_DIM,)
-    assert vec.single_observation_space.high.tolist() == [OBS_CLIP] * OBS_DIM
+    assert [float(vec.single_observation_space.high[i]) for i in range(OBS_DIM)] == [OBS_CLIP] * OBS_DIM
     assert vec.single_action_space.shape == (ACTION_DIM,)
-    assert vec.single_action_space.low.tolist() == [-1.0] * ACTION_DIM
+    assert [float(vec.single_action_space.low[i]) for i in range(ACTION_DIM)] == [-1.0] * ACTION_DIM
 
 
 def test_spaces_without_gymnasium_fail_with_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
