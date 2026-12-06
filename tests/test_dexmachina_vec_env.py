@@ -20,8 +20,8 @@ from dexmachina.envs.base_env import BaseEnv  # noqa: E402  (after the skip: nee
 from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec  # noqa: E402
 from dexmachina.envs.maniptrans_curr import ManipTransCurriculum  # noqa: E402
 from dexmachina.envs.spec import EnvSpec  # noqa: E402
-from dexmachina.envs.vec_env import AUTORESET_SAME_STEP, DexMachinaVecEnv  # noqa: E402
-from dexmachina.envs.vec_env_check import VecEnvContractError, check_vec_env  # noqa: E402
+from dexmachina.envs.vec_env import DexMachinaVecEnv  # noqa: E402
+from vecenv_contract import AUTORESET_SAME_STEP, VecEnvContractError, check_vec_env  # noqa: E402
 
 # check_vec_env reads the spaces, which need the optional gymnasium (not in the dexhand-ppo extra).
 needs_gymnasium = pytest.mark.skipif(importlib.util.find_spec("gymnasium") is None, reason="gymnasium is optional")
