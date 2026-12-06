@@ -6,6 +6,7 @@ import pytest
 import torch
 import wandb
 from omegaconf import OmegaConf
+from wandb.sdk.wandb_run import Run
 
 from dexhand_bench import wandb_logger
 from dexhand_bench.wandb_logger import UniversalLogger
@@ -27,10 +28,10 @@ _INSTALLED_ATTRIBUTES = (
 @pytest.fixture
 def logger():
     """Install the logger and undo its global wandb patches afterwards."""
-    orig_init, orig_log = wandb.init, wandb.sdk.wandb_run.Run.log
+    orig_init, orig_log = wandb.init, Run.log
     orig_state = {name: vars(UniversalLogger)[name] for name in _INSTALLED_ATTRIBUTES if name in vars(UniversalLogger)}
     yield UniversalLogger
-    wandb.init, wandb.sdk.wandb_run.Run.log = orig_init, orig_log
+    wandb.init, Run.log = orig_init, orig_log
     UniversalLogger._installed = False
     for name in _INSTALLED_ATTRIBUTES:
         if name in orig_state:
@@ -50,7 +51,7 @@ def test_install_canonicalises_algo_and_patches_wandb(logger, name, canonical):
     logger.install(algo=name, hand="allegro_hand", clip="box-30-230", seed=1, num_train_envs=8)
     assert logger.algo == canonical
     assert wandb.init is wandb_logger._interceptor_wandb_init
-    assert wandb.sdk.wandb_run.Run.log is wandb_logger._interceptor_run_log
+    assert Run.log is wandb_logger._interceptor_run_log
 
 
 def test_payload_maps_cleans_and_filters(logger):

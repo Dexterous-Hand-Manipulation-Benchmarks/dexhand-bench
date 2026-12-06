@@ -3,7 +3,7 @@ import dataclasses
 import math
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -18,8 +18,9 @@ from dexmachina.envs.benchmark_task import BENCHMARK_TASK  # noqa: E402
 
 from flash_rl.common.logger import WandbTrainerLogger, _sanitize_val  # noqa: E402
 
-BUDGET = BENCHMARK_TASK.budget_env_steps
-assert BUDGET is not None
+_budget = BENCHMARK_TASK.budget_env_steps
+assert _budget is not None
+BUDGET: int = _budget
 
 
 def make(**kwargs):
@@ -368,7 +369,7 @@ def test_dexmachina_per_env_log_reaches_wandb_under_env_names():
     logged: list[dict[str, Any]] = []
     fake_wandb = SimpleNamespace(log=logged.append, Video=Media, Image=Media)
     logger = object.__new__(WandbTrainerLogger)
-    logger._wandb, logger.start_time, logger.media_dict = fake_wandb, 0.0, {}
+    logger._wandb, logger.start_time, logger.media_dict = cast(Any, fake_wandb), 0.0, {}
     logger.reset()
     nan = float("nan")
     log = {"task_rew": torch.tensor([1.0, 3.0]), "pos_dist": torch.tensor([0.0, nan]), "grad/task": 0.1}
@@ -388,7 +389,7 @@ def test_dexmachina_control_force_scalars_reach_wandb_under_env_names():
     logged: list[dict[str, Any]] = []
     fake_wandb = SimpleNamespace(log=logged.append, Video=object, Image=object)
     logger = object.__new__(WandbTrainerLogger)
-    logger._wandb, logger.start_time, logger.media_dict = fake_wandb, 0.0, {}
+    logger._wandb, logger.start_time, logger.media_dict = cast(Any, fake_wandb), 0.0, {}
     logger.reset()
     log = {"left_control_force": 1.5, "right_control_force": -0.25}
     logger.update_metric(**flash_dex.summarize_per_env(log))

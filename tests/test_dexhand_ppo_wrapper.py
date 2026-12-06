@@ -7,7 +7,7 @@ import torch
 from fakes import FakeDexEnv, FakeDexVecEnv
 
 dex = pytest.importorskip("dexhand_ppo.envs.dexmachina", reason="needs the dexhand-ppo extra")
-from dexhand_ppo.config import Config  # noqa: E402
+from dexhand_ppo.config import Config  # noqa: E402  # pyright: ignore[reportMissingImports]
 from dexmachina.envs.benchmark_task import BENCHMARK_TASK  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 
@@ -89,10 +89,15 @@ def adapter():
     return _train_env()
 
 
+def _step_through_episode(adapter):
+    """The last step's (obs, reward, terminated, truncated, info) after one episode length of zero actions."""
+    steps = [adapter.step(torch.zeros(NUM_ENVS, 2)) for _ in range(EPISODE_LENGTH)]
+    return steps[-1]
+
+
 def test_finished_episodes_are_reported(adapter):
     adapter.reset()
-    for _ in range(EPISODE_LENGTH):
-        _, _, terminated, truncated, info = adapter.step(torch.zeros(NUM_ENVS, 2))
+    _, _, terminated, truncated, info = _step_through_episode(adapter)
     assert terminated.all() and not truncated.any()
     episode = info["episode"]
     assert episode["return"].tolist() == [3.0, 3.0] and episode["length"].tolist() == [3.0, 3.0]
@@ -102,8 +107,7 @@ def test_finished_episodes_are_reported(adapter):
 def test_a_truncation_of_the_vec_env_reaches_the_trainer_with_its_final_obs():
     adapter = _train_env(TruncatingVecEnv)
     adapter.reset()
-    for _ in range(EPISODE_LENGTH):
-        obs, _, terminated, truncated, info = adapter.step(torch.zeros(NUM_ENVS, 2))
+    obs, _, terminated, truncated, info = _step_through_episode(adapter)
     assert truncated.all() and not terminated.any()
     assert info["final_obs_mask"].all()
     # obs of env i after t steps is t + 100 i (FakeDexEnv): the final obs is the pre-reset one, obs the reset one
@@ -159,7 +163,7 @@ def test_score_metrics_logs_every_score_under_its_field_name():
 
 @pytest.mark.parametrize("override", [{"seed": 1}, {"env": {"dexmachina": {"clip": "mixer-0-150"}}}])
 def test_a_checkpoint_from_another_run_is_refused(override):
-    from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run
+    from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run  # pyright: ignore[reportMissingImports]
     from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
 
     run = benchmark_spec(RunChoices(hand="allegro_hand", clip="box-30-230", seed=0, num_envs=NUM_ENVS))

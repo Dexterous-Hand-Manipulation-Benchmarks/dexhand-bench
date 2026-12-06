@@ -8,7 +8,7 @@ generated from EnvSpec is identical to the one it replaced. Record deliberately,
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 SNAPSHOT_FILE = Path(__file__).with_name("env_argparser.json")
 
@@ -23,7 +23,7 @@ def describe_parser(parser: argparse.ArgumentParser) -> dict[str, Any]:
                 "option_strings": action.option_strings,
                 "dest": action.dest,
                 "default": action.default,
-                "type": None if action.type is None else action.type.__name__,
+                "type": None if action.type is None else cast(Any, action.type).__name__,
                 "choices": None if action.choices is None else list(action.choices),
                 "nargs": action.nargs,
                 "const": action.const,

@@ -7,14 +7,14 @@ reppo = pytest.importorskip("src.jaxrl.reppo", reason="needs the reppo extra", e
 import jax  # noqa: E402  (after the skip: needs the reppo extra)
 import jax.numpy as jnp  # noqa: E402
 from flax import struct  # noqa: E402
-from gymnax.environments import spaces  # noqa: E402
+from gymnax.environments import spaces  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 NUM_ENVS, OBS_DIM, ACTION_DIM, EPISODE_LENGTH, NUM_STEPS = 2, 3, 2, 3, 4
 
 
 @struct.dataclass
 class FakeState:
-    t: jnp.ndarray
+    t: jax.Array
     info: dict
 
 
@@ -42,7 +42,7 @@ class FakeEnv:
     def step(self, key, state, action, params=None):
         t = state.t + 1
         done = t >= EPISODE_LENGTH
-        t = jnp.where(done, 0.0, t)
+        t = jnp.asarray(jnp.where(done, 0.0, t))
         obs = jnp.broadcast_to(t[:, None], (NUM_ENVS, OBS_DIM))
         return obs, obs, FakeState(t=t, info=self._info(t)), jnp.ones(NUM_ENVS), done, {}
 

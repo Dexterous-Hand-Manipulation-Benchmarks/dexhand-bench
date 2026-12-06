@@ -183,7 +183,7 @@ def test_run_seed_decides_initial_actor_state_despite_env_reseeding(train_setup,
 
 def test_the_run_saves_the_env_spec_it_trains_on_in_its_checkpoint_directory(train_setup, tmp_path):
     from dexmachina.envs.run_spec import RUN_SPEC_FILENAME, current_dexmachina_state, load_run_spec
-    from environments.dexmachina_env import benchmark_env_spec
+    from environments.dexmachina_env import benchmark_env_spec  # pyright: ignore[reportMissingImports]
 
     train_setup("fasttd3", run_seed=3, env_reseed=42)
 

@@ -2,12 +2,13 @@
 evaluation, checkpoints, run spec and provenance."""
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 pytestmark = pytest.mark.sim
 dex = pytest.importorskip("dexhand_ppo.envs.dexmachina", reason="needs the dexhand-ppo extra")
-from dexhand_ppo.config import Config  # noqa: E402
+from dexhand_ppo.config import Config  # noqa: E402  # pyright: ignore[reportMissingImports]
 from omegaconf import OmegaConf  # noqa: E402
 
 BENCHMARK_ENV = Path(dex.__file__).parents[1] / "configs" / "env" / "dexmachina.yaml"
@@ -24,7 +25,7 @@ def _cfg(tmp_path, preset_overrides=None):
 
 
 def test_short_training_run(genesis_cpu, isolated_hand_cfgs, tmp_path):
-    from dexhand_ppo.train import train
+    from dexhand_ppo.train import train  # pyright: ignore[reportMissingImports]
     from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
     from dexmachina.envs.evaluation import load_trajectory, score
     from dexmachina.envs.factory import task_hash
@@ -64,7 +65,7 @@ def test_short_training_run(genesis_cpu, isolated_hand_cfgs, tmp_path):
 
     # The checkpoint evaluation, as train.sh calls it (device from the run's config.json, fresh eval env from
     # env_spec.json, EVAL_SEED), reproduces the run's last online evaluation exactly: same weights, same episode.
-    from dexhand_ppo.eval_dexmachina import main as evaluate_checkpoint
+    from dexhand_ppo.eval_dexmachina import main as evaluate_checkpoint  # pyright: ignore[reportMissingImports]
 
     final = run_dir / "checkpoints" / "final.pt"
     # A run trained without W&B has no W&B run to log into: refused before any evaluation work.
@@ -101,5 +102,6 @@ def test_an_evaluation_leaves_the_global_random_streams_alone(genesis_cpu, isola
     evaluator.evaluate(lambda obs: torch.zeros(obs.shape[0], evaluator.env.action_dim), global_step=0)
     after = (random.getstate(), np.random.get_state(), torch.get_rng_state())
     assert before[0] == after[0]
-    assert all(np.array_equal(a, b) for a, b in zip(before[1][1:3], after[1][1:3]))
+    numpy_before, numpy_after = cast(tuple[Any, ...], before[1]), cast(tuple[Any, ...], after[1])
+    assert all(np.array_equal(a, b) for a, b in zip(numpy_before[1:3], numpy_after[1:3]))
     assert torch.equal(before[2], after[2])
