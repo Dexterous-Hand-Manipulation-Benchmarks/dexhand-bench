@@ -27,6 +27,7 @@ class FakeDexEnv:
         self._floating_camera: Any = None  # BaseEnv has none unless record_video is on
         self.dist = {"pos_dist": 0.01, "rot_dist": 0.1, "arti_dist": 0.05}
         self.reward = torch.ones(num_envs)
+        self.curriculum: Any = None  # BaseEnv has one only when a curriculum is configured
         self.success = {key: torch.ones(num_envs, dtype=torch.bool) for key in ("success_2cm", "success_5cm")}
 
     def get_observations(self):

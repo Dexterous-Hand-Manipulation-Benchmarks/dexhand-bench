@@ -71,6 +71,7 @@ class EpisodeInfoVecEnv(FakeDexVecEnv):
 class TrainRun:
     def __init__(self, module: Any, logger: RecordingLogger, directory: Path) -> None:
         self.rewards: list[float] | None = None  # the fake env's reward per env; None: 1.0 everywhere
+        self.curriculum: Any = None  # set on the fake env as its `curriculum` attribute
         self.module = module
         self.logger = logger
         self.directory = directory
@@ -106,6 +107,7 @@ def train_run(
         raw = FakeDexEnv(num_envs=NUM_ENVS, episode_length=3)
         if run.rewards is not None:
             raw.reward = torch.tensor(run.rewards)
+        raw.curriculum = run.curriculum
         env = flash_dex.GenesisFlashSACWrapper(
             EpisodeInfoVecEnv(raw), flash_dex.NonfiniteReward.ZERO, rl_device="cpu"
         )
@@ -267,3 +269,20 @@ def test_training_proceeds_on_a_clean_dexmachina_checkout(train_run: TrainRun, m
     use_dexmachina_state(monkeypatch, train_run, dirty=False)
     train_run.run([])
     assert train_run.logger.logged_steps
+
+
+def test_curriculum_logs_are_written_when_the_env_has_a_curriculum_but_does_not_use_it(train_run: TrainRun) -> None:
+    gains = iter(range(100))
+    train_run.curriculum = SimpleNamespace(get_current_gains=lambda: {"kp": float(next(gains))})
+    train_run.run([])
+    logged = [update for update in train_run.logger.updates if "env/curriculum_epoch" in update]
+    assert logged
+    assert all(update["env/curriculum_epoch"] == -1 for update in logged)  # no epoch ever started
+
+
+def test_a_run_without_interaction_steps_is_refused_before_the_envs_are_built(
+    train_run: TrainRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(train_run.module, "create_envs", lambda **_: pytest.fail("the envs were built"))
+    with pytest.raises(ValueError, match="num_interaction_steps"):
+        train_run.run(["num_env_steps=1"])

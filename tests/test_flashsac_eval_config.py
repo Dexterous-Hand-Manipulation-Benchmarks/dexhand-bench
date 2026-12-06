@@ -61,7 +61,9 @@ def _train_script_value(name: str) -> int:
 
 
 def test_reported_run_size_is_derived_from_the_task_budget():
-    assert flash_dex.reported_interaction_steps() == 48_829
+    assert flash_dex.reported_interaction_steps() == interaction_steps(
+        BENCHMARK_BUDGET_ENV_STEPS, flash_dex.REPORTED_NUM_TRAIN_ENVS
+    )
 
 
 def test_train_script_trains_the_task_budget_rounded_up_to_whole_interaction_steps():
