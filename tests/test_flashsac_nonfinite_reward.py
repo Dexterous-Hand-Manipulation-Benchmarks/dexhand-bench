@@ -45,7 +45,8 @@ def test_zero_mode_zeroes_nan_and_inf_and_changes_nothing_else() -> None:
 
 
 def test_zero_mode_needs_no_device_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Guards against bool() and item() on a tensor, the usual accidental syncs; not other host reads."""
+    """With no observations to check: guards against bool() and item() on a tensor, the usual accidental syncs; not
+    other host reads."""
     guard = nonfinite.NonfiniteRewardGuard(nonfinite.NonfiniteReward.ZERO, "cpu", NUM_ENVS)
     reward, nan_ends = torch.tensor(MIXED_REWARDS), torch.zeros(NUM_ENVS, dtype=torch.bool)
 
@@ -54,7 +55,7 @@ def test_zero_mode_needs_no_device_sync(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(torch.Tensor, "__bool__", refuse)
     monkeypatch.setattr(torch.Tensor, "item", refuse)
-    zeroed = guard.step(reward, nan_ends, refused={})
+    zeroed = guard.step(reward, nan_ends)
     monkeypatch.undo()
     assert zeroed.tolist() == [1.0, 0.0, 0.0]
 
@@ -73,9 +74,10 @@ def test_the_guard_refuses_non_finite_observations_in_every_mode(policy: Any, te
     finite = torch.zeros(NUM_ENVS, 2)
     poisoned = finite.clone()
     poisoned[2, 0] = float("nan")
-    refused = {"obs": finite, "final_obs": finite} | {term: poisoned}
-    with pytest.raises(ValueError, match=rf"{term}: envs 2"):
-        guard.step(torch.ones(NUM_ENVS), torch.zeros(NUM_ENVS, dtype=torch.bool), refused)
+    observations = {"obs": finite, "final_obs": finite} | {term: poisoned}
+    with pytest.raises(ValueError, match=rf"{term}: envs 2.*non-finite observation is never replaced") as refusal:
+        guard.step(torch.ones(NUM_ENVS), torch.zeros(NUM_ENVS, dtype=torch.bool), **observations)
+    assert "nonfinite_reward=zero" not in str(refusal.value)
 
 
 def test_raise_mode_reports_reward_and_observation_in_one_error() -> None:
@@ -83,7 +85,27 @@ def test_raise_mode_reports_reward_and_observation_in_one_error() -> None:
     poisoned = torch.zeros(NUM_ENVS, 2)
     poisoned[0, 1] = float("inf")
     with pytest.raises(ValueError, match=r"reward: envs 1; obs: envs 0\)"):
-        guard.step(torch.tensor([1.0, float("nan"), 1.0]), torch.zeros(NUM_ENVS, dtype=torch.bool), {"obs": poisoned})
+        guard.step(torch.tensor([1.0, float("nan"), 1.0]), torch.zeros(NUM_ENVS, dtype=torch.bool), obs=poisoned)
+
+
+@pytest.mark.parametrize("policy", list(nonfinite.NonfiniteReward))
+@pytest.mark.parametrize("term", ["obs", "final_obs"])
+def test_the_dexmachina_wrapper_does_not_check_observations(policy: Any, term: str) -> None:
+    raw, vec, env = make(policy)
+    env.reset()
+    if term == "obs":
+        raw.get_observations = lambda: {"policy": torch.full((NUM_ENVS, raw.obs_dim), float("nan"))}
+    else:
+        vec_step = vec.step
+
+        def step_with_poisoned_final_obs(actions: torch.Tensor) -> tuple[Any, ...]:
+            obs, reward, terminated, truncated, info = vec_step(actions)
+            info["final_obs"] = torch.full_like(obs, float("nan"))
+            return obs, reward, terminated, truncated, info
+
+        vec.step = step_with_poisoned_final_obs
+    _, reward, *_ = step(env)
+    assert reward.tolist() == [1.0] * NUM_ENVS
 
 
 def test_raise_mode_passes_finite_steps() -> None:
