@@ -17,6 +17,7 @@ from dexmachina.envs.benchmark_task import (  # noqa: E402  (after the skip: nee
     RUN_FIELDS,
     RunChoices,
     benchmark_spec,
+    interaction_steps,
 )
 from dexmachina.envs.spec import EnvSpec  # noqa: E402
 
@@ -109,3 +110,12 @@ def test_make_env_builds_the_benchmark_task(genesis_cpu: None, isolated_hand_cfg
     env = factory.make_env(spec, CPU, {})
     assert env.num_envs == spec.num_envs
     assert env.use_curriculum
+
+
+@pytest.mark.parametrize(
+    ("budget", "num_envs", "expected"),
+    [(50_000_000, 1024, 48_829), (50_000_000, 2048, 24_415), (1000, 10, 100), (1001, 10, 101), (5, 10, 1)],
+)
+def test_interaction_steps_round_up_to_reach_the_budget(budget: int, num_envs: int, expected: int) -> None:
+    assert interaction_steps(budget, num_envs) == expected
+    assert interaction_steps(budget, num_envs) * num_envs >= budget

@@ -74,7 +74,7 @@ def test_tracking_errors_leave_out_metrics_dexmachina_does_not_provide():
 
 def test_curriculum_clock_visits_every_epoch_once_in_order():
     max_epochs = flashsac_env_kwargs({})["max_epochs"]
-    num_interaction_steps = flash_dex.REPORTED_INTERACTION_STEPS
+    num_interaction_steps = flash_dex.reported_interaction_steps()
     epochs = [
         flash_dex.curriculum_epoch(step, num_interaction_steps, max_epochs)
         for step in range(1, num_interaction_steps + 1)

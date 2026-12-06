@@ -1,4 +1,5 @@
 """The evaluation's read-only config: one env per kind, and the env count of the run it evaluates."""
+import re
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,9 @@ from omegaconf import DictConfig, OmegaConf
 from omegaconf.errors import ReadonlyConfigError
 
 flash_dex = pytest.importorskip("flash_rl.envs.dexmachina", reason="needs the flashsac extra")
+from dexmachina.envs.benchmark_task import BENCHMARK_BUDGET_ENV_STEPS, interaction_steps  # noqa: E402
 
+TRAIN_SCRIPT = Path(__file__).parents[1] / "scripts/flashsac/train.sh"
 CONFIG_DIR = str(Path(__file__).parents[1] / "algorithms/FlashSAC/configs")
 CONFIG_NAME = "flashSAC_base"
 # Overrides scripts/flashsac/train.sh passes to the evaluation; env.num_record_envs is set twice there.
@@ -49,3 +52,19 @@ def test_env_config_reads_a_read_only_config():
     assert OmegaConf.is_readonly(cfg.env)
     config = flash_dex.DexmachinaEnvConfig.from_hydra(cfg.env, cfg.env.env_name)
     assert config.clip == "box-30-230"
+
+
+def _train_script_value(name: str) -> int:
+    match = re.search(rf"^{name}=([\d_]+)\s*$", TRAIN_SCRIPT.read_text(), re.MULTILINE)
+    assert match, f"{name} is not set to a number in {TRAIN_SCRIPT}"
+    return int(match.group(1).replace("_", ""))
+
+
+def test_reported_run_size_is_derived_from_the_task_budget():
+    assert flash_dex.reported_interaction_steps() == 48_829
+
+
+def test_train_script_trains_the_task_budget_rounded_up_to_whole_interaction_steps():
+    num_envs = _train_script_value("NUM_TRAIN_ENVS")
+    assert num_envs == flash_dex.REPORTED_NUM_TRAIN_ENVS
+    assert _train_script_value("NUM_ENV_STEPS") == interaction_steps(BENCHMARK_BUDGET_ENV_STEPS, num_envs) * num_envs
