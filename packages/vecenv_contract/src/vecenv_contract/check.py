@@ -6,7 +6,7 @@ import torch
 
 from vecenv_contract.contract import AUTORESET_SAME_STEP, EndCauses, TorchVecEnv
 
-DEFAULT_CONFORMANCE_SEED = 0
+CONFORMANCE_SEED = 0
 
 
 class VecEnvContractError(Exception):
@@ -33,8 +33,8 @@ def check_vec_env(env: TorchVecEnv, steps: int) -> None:
 
     Checks shapes, dtypes and device of everything returned, `info["final_obs"]` and its mask (rows of unflagged envs
     equal the returned observation), that flags appear only where `_final_obs` is set, that `info["end_cause"]` is an
-    `EndCauses` that gives the returned flags, the autoreset mode, the step counter, and that returned
-    tensors are copies: stepping again must not change tensors returned earlier.
+    `EndCauses` that gives the returned flags, that `info["log"]` is a dict, the autoreset mode, the step counter, and
+    that returned tensors are copies: stepping again must not change tensors returned earlier.
     """
     n = env.num_envs
     obs_dim = env.single_observation_space.shape[0]
@@ -43,7 +43,7 @@ def check_vec_env(env: TorchVecEnv, steps: int) -> None:
         env.metadata.get("autoreset_mode") == AUTORESET_SAME_STEP,
         f"metadata['autoreset_mode'] is {env.metadata.get('autoreset_mode')!r}, expected {AUTORESET_SAME_STEP!r}",
     )
-    generator = torch.Generator().manual_seed(DEFAULT_CONFORMANCE_SEED)
+    generator = torch.Generator().manual_seed(CONFORMANCE_SEED)
     low, high = float(action_space.low[0]), float(action_space.high[0])
 
     obs, info = env.reset()

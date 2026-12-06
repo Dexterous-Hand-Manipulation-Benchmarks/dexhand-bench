@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The torch vector-env contract shared by the dexterous-manipulation benchmark environments."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["torch"]
 

@@ -1,12 +1,45 @@
 """The vector-env contract: what an env returns, and the end causes behind `terminated` and `truncated`."""
 
 from abc import ABC, abstractmethod
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any, Protocol, SupportsFloat
 
 import torch
 
 # gymnasium.vector.AutoresetMode.SAME_STEP.value; the enum does not exist in gymnasium 0.29 (the fasttd3 extra).
 AUTORESET_SAME_STEP = "SameStep"
+
+
+class Bounds(Protocol):
+    """Per-dimension bounds, indexable by dimension (a numpy array or a torch tensor)."""
+
+    def __getitem__(self, dimension: int, /) -> SupportsFloat: ...
+
+
+class BoxLike(Protocol):
+    """The fields of a `gymnasium.spaces.Box` that the contract uses (read-only, so `cached_property` matches)."""
+
+    @property
+    def shape(self) -> tuple[int, ...]: ...
+
+    @property
+    def low(self) -> Bounds: ...
+
+    @property
+    def high(self) -> Bounds: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BoxSpace:
+    """Bounds of a flat float vector; a dependency-free stand-in for a `gymnasium.spaces.Box`."""
+
+    shape: tuple[int, ...]
+    low: torch.Tensor
+    high: torch.Tensor
+
+    @classmethod
+    def uniform(cls, dim: int, low: float, high: float) -> "BoxSpace":
+        return cls((dim,), torch.full((dim,), low), torch.full((dim,), high))
 
 
 class EndCauses(ABC):
@@ -39,10 +72,11 @@ class TorchVecEnv(Protocol):
     device: str
     total_env_steps: int
 
-    # Box-like: `shape`, `low` and `high` per dimension, indexable (a gymnasium Box, or a tuple of tensors). Typed Any
-    # because `cached_property` spaces do not match a Protocol attribute and gymnasium is an optional dependency.
-    single_observation_space: Any
-    single_action_space: Any
+    @property
+    def single_observation_space(self) -> BoxLike: ...
+
+    @property
+    def single_action_space(self) -> BoxLike: ...
 
     def reset(
         self, seed: int | None = None, options: dict[str, Any] | None = None

@@ -5,19 +5,12 @@ from typing import Any
 
 import pytest
 import torch
-from vecenv_contract import AUTORESET_SAME_STEP, EndCauses, VecEnvContractError, check_vec_env
+from vecenv_contract import AUTORESET_SAME_STEP, BoxSpace, EndCauses, VecEnvContractError, check_vec_env
 
 NUM_ENVS = 3
 OBS_DIM = 2
 ACTION_DIM = 2
 EPISODE_LENGTH = 2
-
-
-@dataclass(frozen=True)
-class FakeBox:
-    shape: tuple[int, ...]
-    low: torch.Tensor
-    high: torch.Tensor
 
 
 @dataclass(frozen=True)
@@ -43,10 +36,8 @@ class FakeVecEnv:
     def __init__(self) -> None:
         self.metadata: dict[str, Any] = {"autoreset_mode": AUTORESET_SAME_STEP}
         self.total_env_steps = 0
-        self.single_observation_space = FakeBox((OBS_DIM,), torch.full((OBS_DIM,), -10.0), torch.full((OBS_DIM,), 10.0))
-        self.single_action_space = FakeBox(
-            (ACTION_DIM,), torch.full((ACTION_DIM,), -1.0), torch.full((ACTION_DIM,), 1.0)
-        )
+        self.single_observation_space = BoxSpace.uniform(OBS_DIM, -10.0, 10.0)
+        self.single_action_space = BoxSpace.uniform(ACTION_DIM, -1.0, 1.0)
         self._age = 0
 
     def reset(
@@ -104,6 +95,40 @@ class FlagsDisagree(FakeVecEnv):
         return obs, reward, terminated, truncated, info
 
 
+class AliasedObs(FakeVecEnv):
+    """Returns the same obs tensor every step, overwritten in place."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._buffer = torch.zeros(NUM_ENVS, OBS_DIM)
+
+    def step(
+        self, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        obs, reward, terminated, truncated, info = super().step(actions)
+        self._buffer.copy_(obs)
+        return self._buffer, reward, terminated, truncated, info
+
+
+class FinalObsDiffers(FakeVecEnv):
+    """info["final_obs"] differs from obs on envs that did not end."""
+
+    def step(
+        self, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        obs, reward, terminated, truncated, info = super().step(actions)
+        info["final_obs"] = info["final_obs"] + 1.0
+        return obs, reward, terminated, truncated, info
+
+
+class WrongObsShape(FakeVecEnv):
+    def step(
+        self, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        obs, reward, terminated, truncated, info = super().step(actions)
+        return obs[:, :1], reward, terminated, truncated, info
+
+
 def test_a_conforming_env_passes() -> None:
     check_vec_env(FakeVecEnv(), steps=5)
 
@@ -114,6 +139,9 @@ def test_a_conforming_env_passes() -> None:
         (WrongMode(), "metadata\\['autoreset_mode'\\] is 'NextStep'"),
         (WrongCounter(), "total_env_steps is"),
         (NoCauses(), "info\\['end_cause'\\] is a tuple, not an EndCauses"),
+        (AliasedObs(), "obs returned at step 0 changed when stepping again"),
+        (FinalObsDiffers(), "info\\['final_obs'\\] differs from obs on envs that did not end"),
+        (WrongObsShape(), "obs has shape \\(3, 1\\), expected \\(3, 2\\)"),
         (FlagsDisagree(), "terminated and truncated differ from info\\['end_cause'\\]"),
     ],
 )

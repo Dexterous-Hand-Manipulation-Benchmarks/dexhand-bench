@@ -9,6 +9,7 @@ dependencies = [
     # Simulator and task suite (git submodules, installed editable).
     "genesis-world",
     "dexmachina",
+    # Listed here because [tool.uv.sources] applies only to direct dependencies; dexmachina and dexjoco-env need it.
     "vecenv-contract",
     # Versions the seminar runs were produced with.
     "numpy==1.26.4",
@@ -129,7 +130,7 @@ dexhand-ppo = { path = "algorithms/dexhand-ppo", editable = true }
 rl-games = { git = "https://github.com/MandiZhao/rl_games", rev = "2c1a7718a3eed71e7c230b6bb8fb2897b0b1d0c4" }
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "packages/vecenv_contract/tests"]
 markers = [
     "sim: needs Genesis and DexMachina (slower: imports and loads assets; rollouts compile kernels on first run)",
 ]
@@ -160,6 +161,7 @@ pythonVersion = "3.10"
 include = [
     "src",
     "tests",
+    "packages/vecenv_contract/src",
     "algorithms/FlashSAC/eval_dexmachina.py",
     "algorithms/FlashSAC/check_curriculum.py",
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
@@ -168,6 +170,7 @@ include = [
 ]
 strict = [
     "src",
+    "packages/vecenv_contract/src",
     "algorithms/FlashSAC/eval_dexmachina.py",
     "algorithms/FlashSAC/check_curriculum.py",
     "algorithms/FlashSAC/flash_rl/envs/dexmachina.py",
