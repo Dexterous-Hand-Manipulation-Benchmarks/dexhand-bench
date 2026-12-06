@@ -8,7 +8,7 @@ import pytest
 
 pytestmark = pytest.mark.sim
 dex = pytest.importorskip("dexhand_ppo.envs.dexmachina", reason="needs the dexhand-ppo extra")
-from dexhand_ppo.config import Config  # noqa: E402  # pyright: ignore[reportMissingImports]
+from dexhand_ppo.config import Config  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 
 BENCHMARK_ENV = Path(dex.__file__).parents[1] / "configs" / "env" / "dexmachina.yaml"
@@ -25,7 +25,7 @@ def _cfg(tmp_path, preset_overrides=None):
 
 
 def test_short_training_run(genesis_cpu, isolated_hand_cfgs, tmp_path):
-    from dexhand_ppo.train import train  # pyright: ignore[reportMissingImports]
+    from dexhand_ppo.train import train
     from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
     from dexmachina.envs.evaluation import load_trajectory, score
     from dexmachina.envs.factory import task_hash
@@ -65,7 +65,7 @@ def test_short_training_run(genesis_cpu, isolated_hand_cfgs, tmp_path):
 
     # The checkpoint evaluation, as train.sh calls it (device from the run's config.json, fresh eval env from
     # env_spec.json, EVAL_SEED), reproduces the run's last online evaluation exactly: same weights, same episode.
-    from dexhand_ppo.eval_dexmachina import main as evaluate_checkpoint  # pyright: ignore[reportMissingImports]
+    from dexhand_ppo.eval_dexmachina import main as evaluate_checkpoint
 
     final = run_dir / "checkpoints" / "final.pt"
     # A run trained without W&B has no W&B run to log into: refused before any evaluation work.

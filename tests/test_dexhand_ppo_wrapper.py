@@ -7,7 +7,7 @@ import torch
 from fakes import FakeDexEnv, FakeDexVecEnv
 
 dex = pytest.importorskip("dexhand_ppo.envs.dexmachina", reason="needs the dexhand-ppo extra")
-from dexhand_ppo.config import Config  # noqa: E402  # pyright: ignore[reportMissingImports]
+from dexhand_ppo.config import Config  # noqa: E402
 from dexmachina.envs.benchmark_task import BENCHMARK_TASK  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 
@@ -163,7 +163,7 @@ def test_score_metrics_logs_every_score_under_its_field_name():
 
 @pytest.mark.parametrize("override", [{"seed": 1}, {"env": {"dexmachina": {"clip": "mixer-0-150"}}}])
 def test_a_checkpoint_from_another_run_is_refused(override):
-    from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run  # pyright: ignore[reportMissingImports]
+    from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run
     from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
 
     run = benchmark_spec(RunChoices(hand="allegro_hand", clip="box-30-230", seed=0, num_envs=NUM_ENVS))

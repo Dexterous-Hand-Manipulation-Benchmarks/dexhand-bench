@@ -1,5 +1,7 @@
 """REPPO trains exactly the iterations its step budget asks for, on a pure-JAX fake env (no simulator)."""
 
+from typing import cast
+
 import pytest
 
 # Skip only where the reppo extra is not installed; any other import error (e.g. a broken jaxlib) must fail loudly.
@@ -7,6 +9,8 @@ reppo = pytest.importorskip("src.jaxrl.reppo", reason="needs the reppo extra", e
 import jax  # noqa: E402  (after the skip: needs the reppo extra)
 import jax.numpy as jnp  # noqa: E402
 from flax import struct  # noqa: E402
+
+# gymnax is installed only with the reppo extra; the type check runs with flashsac.
 from gymnax.environments import spaces  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 NUM_ENVS, OBS_DIM, ACTION_DIM, EPISODE_LENGTH, NUM_STEPS = 2, 3, 2, 3, 4
@@ -42,7 +46,7 @@ class FakeEnv:
     def step(self, key, state, action, params=None):
         t = state.t + 1
         done = t >= EPISODE_LENGTH
-        t = jnp.asarray(jnp.where(done, 0.0, t))
+        t = cast(jax.Array, jnp.where(done, 0.0, t))
         obs = jnp.broadcast_to(t[:, None], (NUM_ENVS, OBS_DIM))
         return obs, obs, FakeState(t=t, info=self._info(t)), jnp.ones(NUM_ENVS), done, {}
 

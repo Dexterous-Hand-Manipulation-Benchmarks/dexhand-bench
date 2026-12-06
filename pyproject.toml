@@ -182,6 +182,7 @@ strict = [
     "algorithms/FlashSAC/flash_rl/envs/nonfinite_reward.py",
 ]
 typeCheckingMode = "standard"
-# The path dependencies are editable installs, which the checker cannot follow.
-extraPaths = ["src", "tests", "algorithms/FlashSAC", "algorithms/FastTD3", "environments/dexmachina", "environments/Genesis",
+# The path dependencies are editable installs, which the checker cannot follow; the FastTD3 and dexhand-ppo
+# entries let it resolve the imports of their tests.
+extraPaths = ["src", "tests", "algorithms/FlashSAC", "algorithms/FastTD3", "algorithms/FastTD3/fast_td3", "algorithms/dexhand-ppo", "environments/dexmachina", "environments/Genesis",
     "environments/dexjoco/src"]
