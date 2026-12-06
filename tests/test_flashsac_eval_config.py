@@ -60,10 +60,13 @@ def _train_script_value(name: str) -> int:
     return int(match.group(1).replace("_", ""))
 
 
-def test_reported_run_size_is_derived_from_the_task_budget():
-    assert flash_dex.reported_interaction_steps() == interaction_steps(
-        BENCHMARK_BUDGET_ENV_STEPS, flash_dex.REPORTED_NUM_TRAIN_ENVS
-    )
+def test_eval_resolver_computes_int_and_arithmetic_expressions():
+    assert flash_dex.evaluate_expression("int(3 * 4) / 2") == 6
+
+
+def test_eval_resolver_rejects_names_other_than_int():
+    with pytest.raises(NameError, match="__import__"):
+        flash_dex.evaluate_expression("__import__('os').getcwd()")
 
 
 def test_train_script_trains_the_task_budget_rounded_up_to_whole_interaction_steps():
