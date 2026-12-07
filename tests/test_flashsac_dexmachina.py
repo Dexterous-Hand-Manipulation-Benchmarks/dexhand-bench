@@ -70,6 +70,9 @@ def test_training_config_stays_read_only_through_env_construction(
     # create_envs initialises Genesis itself, which the session fixture already did.
     monkeypatch.setattr(genesis_cpu, "init", lambda **_: None)
 
-    train_env, _, _ = train.create_envs(**cfg.env)
+    train_env, eval_env, _ = train.create_envs(**cfg.env)
     _, _, _, _, infos = train_env.step(torch.zeros(train_env.num_envs, train_env.num_actions))
     assert infos["final_obs"].shape[0] == cfg.env.num_train_envs
+    # The evaluation env logs per-env metrics (add, ...) that the training env does not.
+    eval_env.reset()
+    eval_env.step(torch.zeros(eval_env.num_envs, eval_env.num_actions))

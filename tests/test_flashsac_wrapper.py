@@ -312,10 +312,12 @@ def test_logged_name_prefixes_only_keys_the_logger_would_drop():
     assert flash_dex.logged_name("grad/task") == "grad/task"
 
 
-def test_logged_name_refuses_a_training_key_that_would_land_under_an_eval_name():
-    for key in ("success_2cm", "success_5cm", "add", "eval/return"):
-        with pytest.raises(ValueError, match="eval/"):
-            flash_dex.logged_name(key)
+def test_per_env_summary_never_logs_under_eval_names():
+    log = {key: torch.tensor([0.0, 1.0]) for key in ("add", "success_2cm", "pos_dist", "task_rew")}
+    summary = flash_dex.summarize_per_env(log)
+    assert not any(name.startswith("eval/") for name in summary)
+    assert summary["env/add"] == 0.5
+    assert not any(name.startswith(("env/pos_dist", "env/success_2cm")) for name in summary)
 
 
 def test_per_env_summary_leaves_out_what_tracking_errors_reports():
