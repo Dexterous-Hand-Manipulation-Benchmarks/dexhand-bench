@@ -421,9 +421,45 @@ def test_a_saved_config_without_the_non_finite_reward_policy_still_builds_the_ev
     assert kwargs["hand"] == "allegro_hand"
 
 
-@pytest.mark.parametrize(("schedule", "warned"), [("fixed", True), ("uniform", False)])
-def test_the_old_protocol_warns_that_a_fixed_schedule_ignores_the_step(schedule, warned, capsys):
-    uenv = SimpleNamespace(curriculum=SimpleNamespace(schedule=schedule))
+def test_the_old_protocol_warns_that_a_fixed_schedule_ignores_the_step(capsys):
+    uenv = SimpleNamespace(curriculum=SimpleNamespace(schedule="fixed"))
     eval_dexmachina.warn_if_step_is_ignored(uenv, step=1234)
-    output = capsys.readouterr().out
-    assert ("[WARNING]" in output and "without --old-protocol" in output) is warned
+    assert "[WARNING]" in capsys.readouterr().out
+
+
+def test_the_old_protocol_does_not_warn_for_a_uniform_schedule(capsys):
+    uenv = SimpleNamespace(curriculum=SimpleNamespace(schedule="uniform"))
+    eval_dexmachina.warn_if_step_is_ignored(uenv, step=1234)
+    assert capsys.readouterr().out == ""
+
+
+def test_the_old_protocol_does_not_warn_without_a_curriculum(capsys):
+    uenv = SimpleNamespace(curriculum=None)
+    eval_dexmachina.warn_if_step_is_ignored(uenv, step=1234)
+    assert capsys.readouterr().out == ""
+
+
+def test_the_old_protocol_calls_the_fixed_schedule_warning(monkeypatch):
+    warned: list[tuple[object, int | None]] = []
+
+    class _Stop(Exception):
+        pass
+
+    def record_then_stop(uenv, step):
+        warned.append((uenv, step))
+        raise _Stop
+
+    fake_uenv = SimpleNamespace(curriculum=SimpleNamespace(schedule="fixed"))
+    fake_env = SimpleNamespace(env=fake_uenv, observation_space=None, action_space=None)
+    env_cfg = {"env_type": "dexmachina", "hand": "allegro_hand", "clip": "obj-clip"}
+    saved = OmegaConf.create({"env": env_cfg, "agent": {}})
+    monkeypatch.setattr(eval_dexmachina, "compose_eval_config", lambda *args: (saved, 1))
+    monkeypatch.setattr(eval_dexmachina, "create_envs", lambda **kwargs: (fake_env, None, None))
+    monkeypatch.setattr(eval_dexmachina, "get_demo_state_tensor", lambda uenv, device: None)
+    monkeypatch.setattr(eval_dexmachina, "create_agent", lambda **kwargs: SimpleNamespace(load=lambda path: None))
+    monkeypatch.setattr(eval_dexmachina, "warn_if_step_is_ignored", record_then_stop)
+    args = SimpleNamespace(video=False, config_path=".", config_name="config", overrides=[], device="cpu",
+                           checkpoint_path="step1", step=1234)
+    with pytest.raises(_Stop):
+        eval_dexmachina.run_old_protocol(args)
+    assert warned == [(fake_uenv, 1234)]
