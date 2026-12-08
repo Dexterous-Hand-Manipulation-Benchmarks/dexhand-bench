@@ -100,6 +100,7 @@ def make_config(**overrides: Any) -> Any:
         "task": "fake", "hand": "fake", "worker_python": sys.executable, "gamma": fake_sim.FAKE_GAMMA,
         "bootstrap_on_timeout": True, "n_step": 1, "use_effective_gamma": True,
         "num_train_envs": NUM_ENVS, "num_eval_envs": NUM_EVAL_ENVS, "seed": 0, "nonfinite_reward": "raise",
+        "reward": "success",
     }  # fmt: skip
     return flash_dexjoco.DexJocoEnvConfig.from_hydra({**kwargs, **overrides})
 

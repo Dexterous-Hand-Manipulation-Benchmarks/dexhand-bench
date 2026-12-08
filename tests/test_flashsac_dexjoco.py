@@ -15,6 +15,7 @@ from omegaconf import OmegaConf
 
 flash_dexjoco = pytest.importorskip("flash_rl.envs.dexjoco", reason="needs the flashsac extra")
 flash_envs = pytest.importorskip("flash_rl.envs")
+staged_reward = pytest.importorskip("dexjoco_env.staged_reward", reason="needs the dexjoco_env package")
 fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
 hydra = pytest.importorskip("hydra")
 
@@ -36,6 +37,7 @@ HYDRA_KWARGS: dict[str, Any] = {
     "num_eval_envs": 1,
     "seed": SEED,
     "nonfinite_reward": "raise",
+    "reward": "success",
 }
 MUJOCO_PROBE = """
 import json
@@ -244,7 +246,7 @@ def test_create_envs_builds_the_training_env_and_an_evaluator_that_does_not_shar
     )
     kwargs = {
         key: HYDRA_KWARGS[key]
-        for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout", "nonfinite_reward")
+        for key in ("task", "hand", "worker_python", "gamma", "bootstrap_on_timeout", "nonfinite_reward", "reward")
     }
     train_env, eval_env, record_env = flash_envs.create_envs(
         env_type="dexjoco", seed=SEED, env_name="dexjoco/fake", num_train_envs=NUM_ENVS, num_eval_envs=1,
@@ -267,3 +269,36 @@ def test_adapter_and_fake_pool_load_no_mujoco() -> None:
         capture_output=True, text=True, check=True,
     )  # fmt: skip
     assert result.stdout.splitlines()[-1] == "False"
+
+
+def fake_potential(progress: Any) -> torch.Tensor:
+    return progress[fake_sim.WRIST_FOOD_DISTANCE]
+
+
+def test_the_staged_reward_trains_on_the_shaped_reward_and_success_on_the_task_reward(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dexjoco_env.staged_reward.STAGED_POTENTIALS", {fake_sim.fake_spec().task: fake_potential})
+    rewards = {}
+    for choice in ("success", "staged"):
+        env = make_env(success_step=SUCCESS_STEP, reward=choice)
+        env.reset()
+        rewards[choice] = [env.step(torch.zeros(NUM_ENVS, env.num_actions))[1] for _ in range(SUCCESS_STEP)]
+    assert [float(r[0]) for r in rewards["success"]] == [0.0, 1.0]
+    # The fake's wrist-food distance is FAKE_START_DISTANCE at reset and falls by 1 per step.
+    start, gamma = fake_sim.FAKE_START_DISTANCE, fake_sim.FAKE_GAMMA
+    expected = [gamma * (start - 1) - start, staged_reward.SUCCESS_SCALE + gamma * (start - 2) - (start - 1)]
+    assert [float(r[0]) for r in rewards["staged"]] == pytest.approx(expected)
+
+
+def test_the_staged_reward_is_refused_for_a_task_without_a_potential(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dexjoco_env.staged_reward.STAGED_POTENTIALS", {})
+    with pytest.raises(ValueError, match="no staged potential for the task"):
+        make_env(reward="staged")
+
+
+def test_an_unknown_training_reward_is_refused() -> None:
+    with pytest.raises(ValueError, match="env.reward is 'dense'"):
+        flash_dexjoco.DexJocoEnvConfig.from_hydra({**HYDRA_KWARGS, "reward": "dense"})
