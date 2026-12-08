@@ -70,7 +70,9 @@ class TorchVecEnv(Protocol):
     metadata: dict[str, Any]
     num_envs: int
     device: str
-    total_env_steps: int
+
+    @property
+    def total_env_steps(self) -> int: ...
 
     @property
     def single_observation_space(self) -> BoxLike: ...
