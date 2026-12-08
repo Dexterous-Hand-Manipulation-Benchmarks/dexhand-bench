@@ -101,6 +101,11 @@ environments = ["sys_platform == 'darwin'", "sys_platform == 'linux' and platfor
 # which DexMachina never loads (hands and objects are URDF/mesh). REPPO's
 # mujoco_playground needs a newer mujoco.
 override-dependencies = ["mujoco>=3.2.5"]
+# pymeshlab 2025.7 has Linux wheels only for glibc >= 2.35, so systems with
+# glibc 2.34 cannot install it; 2023.12.post3 is the version DexMachina's conda
+# environment (dexmachina.yaml) and FlashSAC pin. Genesis imports pymeshlab only
+# in Mesh.remesh() for PBD entities, which DexMachina never builds.
+constraint-dependencies = ["pymeshlab==2023.12.post3"]
 conflicts = [
     [
         { extra = "flashsac" },
