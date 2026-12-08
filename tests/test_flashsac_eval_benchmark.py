@@ -419,3 +419,11 @@ def test_a_saved_config_without_the_non_finite_reward_policy_still_builds_the_ev
     kwargs = eval_dexmachina.eval_env_kwargs(saved)
     assert nonfinite.NonfiniteReward.from_hydra(kwargs) is nonfinite.NonfiniteReward.ZERO
     assert kwargs["hand"] == "allegro_hand"
+
+
+@pytest.mark.parametrize(("schedule", "warned"), [("fixed", True), ("uniform", False)])
+def test_the_old_protocol_warns_that_a_fixed_schedule_ignores_the_step(schedule, warned, capsys):
+    uenv = SimpleNamespace(curriculum=SimpleNamespace(schedule=schedule))
+    eval_dexmachina.warn_if_step_is_ignored(uenv, step=1234)
+    output = capsys.readouterr().out
+    assert ("[WARNING]" in output and "without --old-protocol" in output) is warned
