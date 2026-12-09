@@ -144,6 +144,10 @@ src = ["src", "tests", "algorithms/FlashSAC"]
 # simplifications, commented-out code, imports inside functions.
 select = ["E4", "E5", "E7", "E9", "F", "UP006", "I", "W", "BLE001", "S110", "PLR2004", "SIM", "ERA001", "PLC0415"]
 
+[tool.ruff.lint.isort]
+# A local W&B run folder `wandb/` in the repository root would otherwise make ruff sort `import wandb` as first-party.
+known-third-party = ["wandb"]
+
 [tool.ruff.lint.per-file-ignores]
 # Tests import genesis, dexmachina and the method packages inside functions: each is installed only with some extras.
 "tests/**" = ["PLR2004", "PLC0415"]
