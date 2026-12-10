@@ -1,4 +1,4 @@
-"""dexhand-ppo's DexJoCo adapter on dexjoco_bench's fake simulation (real worker processes, no MuJoCo).
+"""dexhand-ppo's DexJoCo adapter on dexjoco_env's fake simulation (real worker processes, no MuJoCo).
 
 The contract's bootstrap test: a horizon end's target is r + gamma * V(final_obs), a success or NaN end's target is r,
 with the task's gamma; and a training run uses exactly these targets.
@@ -12,15 +12,15 @@ import pytest
 import torch
 
 dexjoco = pytest.importorskip("dexhand_ppo.envs.dexjoco", reason="needs the dexhand-ppo extra")
-fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
 from dexhand_ppo import storage  # noqa: E402
 from dexhand_ppo import train as train_module  # noqa: E402
 from dexhand_ppo.config import register_configs  # noqa: E402
 from dexhand_ppo.ppo import PPO  # noqa: E402
 from dexhand_ppo.storage import compute_gae, step_targets  # noqa: E402
 from dexhand_ppo.train import resolve_gamma  # noqa: E402
-from dexjoco_bench.eval_protocol import EvalScene  # noqa: E402
-from dexjoco_bench.pool import DexJocoVecEnv  # noqa: E402
+from dexjoco_env.eval_protocol import EvalScene  # noqa: E402
+from dexjoco_env.pool import DexJocoVecEnv  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
 from hydra.core.global_hydra import GlobalHydra  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
@@ -175,7 +175,7 @@ def fake_dexjoco_run(monkeypatch, tmp_path):
 
     monkeypatch.setattr(dexjoco, "build_pool", fake_pool)
     monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: CHECKOUT)
-    monkeypatch.setattr("dexjoco_bench.eval_protocol.validation_scenes",
+    monkeypatch.setattr("dexjoco_env.eval_protocol.validation_scenes",
                         lambda task, count: tuple(EvalScene(20_000_000 + i, i) for i in range(count)))
 
     def run(*overrides):

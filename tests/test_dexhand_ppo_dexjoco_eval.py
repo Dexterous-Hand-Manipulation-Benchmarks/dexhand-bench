@@ -1,4 +1,4 @@
-"""dexhand-ppo's DexJoCo checkpoint evaluation (`dexhand_ppo.eval_dexjoco`) on dexjoco_bench's fake simulation.
+"""dexhand-ppo's DexJoCo checkpoint evaluation (`dexhand_ppo.eval_dexjoco`) on dexjoco_env's fake simulation.
 
 One short training run on the fake simulation provides a real run dir (config.json, provenance.json, final.pt,
 best.pt); each test evaluates a copy of it with real worker processes (no MuJoCo). The fake's observation carries
@@ -19,15 +19,15 @@ import pytest
 import torch
 
 dexjoco = pytest.importorskip("dexhand_ppo.envs.dexjoco", reason="needs the dexhand-ppo extra")
-fake_sim = pytest.importorskip("dexjoco_bench.fake_sim", reason="needs the dexjoco_bench package")
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
 from dexhand_ppo import train as train_module  # noqa: E402
 from dexhand_ppo.config import register_configs  # noqa: E402
 from dexhand_ppo.networks import ActorCritic, deterministic_policy  # noqa: E402
 from dexhand_ppo.normalizers import observation_normalizer  # noqa: E402
-from dexjoco_bench import evaluation as dexjoco_evaluation  # noqa: E402
-from dexjoco_bench.eval_protocol import EvalScene  # noqa: E402
-from dexjoco_bench.pool import DexJocoVecEnv  # noqa: E402
-from dexjoco_bench.spec import ObsBlock, SeedPolicy  # noqa: E402
+from dexjoco_env import evaluation as dexjoco_evaluation  # noqa: E402
+from dexjoco_env.eval_protocol import EvalScene  # noqa: E402
+from dexjoco_env.pool import DexJocoVecEnv  # noqa: E402
+from dexjoco_env.spec import ObsBlock, SeedPolicy  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
 from hydra.core.global_hydra import GlobalHydra  # noqa: E402
 from omegaconf import OmegaConf, open_dict  # noqa: E402
@@ -90,7 +90,7 @@ def trained_run(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(dexjoco, "build_pool", fake_pool)
         mp.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: dict(CHECKOUT))
-        mp.setattr("dexjoco_bench.eval_protocol.validation_scenes", _validation_scenes)
+        mp.setattr("dexjoco_env.eval_protocol.validation_scenes", _validation_scenes)
         cfg = _cfg(f"seed={RUN_SEED}", f"env.num_envs={TRAIN_NUM_ENVS}", "ppo.num_steps=8",
                    f"total_steps={TOTAL_STEPS}", "ppo.num_minibatches=2", "eval.interval_steps=16",
                    f"env.dexjoco.num_eval_envs={NUM_EVAL_ENVS}", "env.dexjoco.num_eval_scenes=2", run_dir=run_dir)
@@ -131,8 +131,8 @@ class EvalFakes:
         self._real_evaluate = dexjoco_evaluation.evaluate
         monkeypatch.setattr(dexjoco, "build_pool", self.build_pool)
         monkeypatch.setattr(dexjoco, "dexjoco_checkout", self.dexjoco_checkout)
-        monkeypatch.setattr("dexjoco_bench.eval_protocol.eval_scenes", lambda task: self.scenes)
-        monkeypatch.setattr("dexjoco_bench.eval_protocol.validation_scenes", _validation_scenes)
+        monkeypatch.setattr("dexjoco_env.eval_protocol.eval_scenes", lambda task: self.scenes)
+        monkeypatch.setattr("dexjoco_env.eval_protocol.validation_scenes", _validation_scenes)
         monkeypatch.setattr(dexjoco_evaluation, "evaluate", self.evaluate)
 
     def build_pool(self, dexjoco_cfg, num_envs, run_seed, device):
@@ -393,7 +393,7 @@ def test_the_result_records_the_runs_provenance_and_the_evaluation_setup(run, fa
                             ("worker_python", sys.executable), ("mujoco", mujoco.__version__)):
         assert _has(provenance, key_part, value), (key_part, value)
     nodes = [node for _, node in _leaves(provenance)]
-    assert trained["env"]["dexjoco_bench"] in nodes          # the trained checkout, as recorded
+    assert trained["env"]["dexjoco_env"] in nodes          # the trained checkout, as recorded
     assert sum(node == CHECKOUT for node in nodes) >= 2       # trained and evaluated checkout (equal here)
     assert trained["env"]["spec"] in nodes
 
@@ -501,8 +501,8 @@ def test_diagnostic_on_a_run_that_meets_every_condition_still_writes_the_reporta
 
 def _trained_problems(run):
     def edit(provenance):
-        provenance["env"]["dexjoco_bench"]["uncommitted"] = [" M trained_only.py"]
-        provenance["env"]["dexjoco_bench"]["problems"] = [TRAINED_PROBLEM]
+        provenance["env"]["dexjoco_env"]["uncommitted"] = [" M trained_only.py"]
+        provenance["env"]["dexjoco_env"]["problems"] = [TRAINED_PROBLEM]
     _edit_json(run / "provenance.json", edit)
 
 
@@ -519,7 +519,7 @@ def test_diagnostic_lists_every_failed_condition_and_names_the_file_after_the_ev
     assert TRAINED_PROBLEM in reasons and EVALUATED_PROBLEM in reasons
     nodes = [node for _, node in _leaves(record["provenance"])]
     assert fakes.checkout in nodes                                          # the evaluated checkout
-    assert json.loads((run / "provenance.json").read_text())["env"]["dexjoco_bench"] in nodes
+    assert json.loads((run / "provenance.json").read_text())["env"]["dexjoco_env"] in nodes
 
 
 def test_without_diagnostic_the_refusal_lists_every_failed_condition_and_names_diagnostic(run, fakes):
