@@ -25,8 +25,16 @@ class FakeObject:
         self.dof_pos = torch.full((1, 1), value)
 
 
+class FakeEntity:
+    def get_dofs_position(self):
+        return torch.zeros(1, 2)
+
+
 class FakeRobot:
     residual_qpos = torch.zeros(EPISODE_LENGTH, 2)
+
+    def __init__(self):
+        self.entity = FakeEntity()
 
 
 class FakeBaseEnv:
