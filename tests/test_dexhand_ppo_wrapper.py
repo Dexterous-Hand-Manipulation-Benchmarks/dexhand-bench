@@ -1,4 +1,6 @@
 """dexhand-ppo's DexMachina training adapter against fake envs (no simulator)."""
+import math
+from collections import deque
 from dataclasses import replace
 
 import pytest
@@ -28,7 +30,11 @@ class StubCurriculum:
     decay_terms = ("kp", "kv", "fr")
     zero_epoch = ZERO_EPOCH
 
-    def __init__(self):
+    def __init__(self, schedule="fixed"):
+        self.schedule = schedule
+        # like dexmachina's Curriculum: per-episode mean rewards (floats) and smoothed episode lengths (ints)
+        self.rew_deques = {key: deque(maxlen=30) for key in ("task", "imi", "bc", "con")}
+        self.ep_lens = deque(maxlen=30)
         self.curr_gains = {"kp": 80.0, "kv": 5.0, "fr": 50.0}
         self.curr_gains_lower = dict(self.curr_gains)
         self.gain_history = []
@@ -42,11 +48,11 @@ class StubCurriculum:
 class FakeTrainEnv(FakeDexEnv):
     """FakeDexEnv plus the BaseEnv attributes the adapter reads."""
 
-    def __init__(self):
+    def __init__(self, schedule="fixed"):
         super().__init__(num_envs=NUM_ENVS, episode_length=EPISODE_LENGTH)
         self.num_obs = self.obs_dim
         self.use_curriculum = True
-        self.curriculum = StubCurriculum()
+        self.curriculum = StubCurriculum(schedule)
         self.curriculum_calls = []
         self.next_reward = torch.ones(NUM_ENVS)
 
@@ -78,9 +84,19 @@ class TruncatingVecEnv(FakeDexVecEnv):
         return obs, reward, truncated, terminated, info
 
 
-def _train_env(vec_env_class=FakeDexVecEnv):
-    vec_env = vec_env_class(FakeTrainEnv())
-    vec_env.spec = SPEC
+class DecayingTrainEnv(FakeTrainEnv):
+    """Every set_curriculum call decays, and a decay clears the reward and length deques (as in dexmachina)."""
+
+    def set_curriculum(self, epoch):
+        for rewards in self.curriculum.rew_deques.values():
+            rewards.clear()
+        self.curriculum.ep_lens.clear()
+        return super().set_curriculum(epoch)
+
+
+def _train_env(vec_env_class=FakeDexVecEnv, env_class=FakeTrainEnv, schedule="fixed"):
+    vec_env = vec_env_class(env_class(schedule))
+    vec_env.spec = replace(SPEC, curr_schedule=schedule)
     return dex.DexMachinaTrainEnv(_cfg(), vec_env=vec_env)
 
 
@@ -170,3 +186,53 @@ def test_a_checkpoint_from_another_run_is_refused(override):
     check_checkpoint_belongs_to_run(_cfg(), run)  # its own run: accepted
     with pytest.raises(ValueError, match="copied from another run"):
         check_checkpoint_belongs_to_run(OmegaConf.merge(_cfg(), override), run)
+
+
+DEQUE_METRICS = ("curriculum/task_deque_len", "curriculum/ep_len_deque_len", "curriculum/task_rew_mean",
+                 "curriculum/ep_len_mean")
+
+
+def _gated_adapter(schedule, task_rewards, ep_lens):
+    adapter = _train_env(env_class=DecayingTrainEnv, schedule=schedule)
+    curriculum = adapter.env.curriculum
+    curriculum.rew_deques["task"].extend(task_rewards)
+    curriculum.rew_deques["imi"].extend([5.0, 7.0])   # another reward's deque, which must not be the one logged
+    curriculum.ep_lens.extend(ep_lens)
+    return adapter
+
+
+@pytest.mark.parametrize("schedule", ["uniform", "exp"])
+def test_a_gated_curriculum_logs_its_deques_as_they_were_before_set_curriculum(schedule):
+    adapter = _gated_adapter(schedule, [0.2, 0.4, 0.9], [100, 200])
+    metrics = adapter.on_iteration(0)
+    assert adapter.env.curriculum_calls == [0] and len(adapter.env.curriculum.ep_lens) == 0  # the call cleared them
+    assert metrics["curriculum/task_deque_len"] == 3 and metrics["curriculum/ep_len_deque_len"] == 2
+    assert metrics["curriculum/task_rew_mean"] == pytest.approx(0.5)
+    assert metrics["curriculum/ep_len_mean"] == pytest.approx(150.0)
+
+
+def test_the_deque_metrics_are_logged_in_iterations_without_a_new_epoch_too():
+    adapter = _gated_adapter("uniform", [], [])
+    adapter.on_iteration(0)
+    adapter.env.curriculum.rew_deques["task"].extend([0.3, 0.5])
+    adapter.env.curriculum.ep_lens.extend([60])
+    metrics = adapter.on_iteration(0)                  # same epoch: no set_curriculum call
+    assert adapter.env.curriculum_calls == [0]
+    assert metrics["curriculum/task_deque_len"] == 2 and metrics["curriculum/ep_len_deque_len"] == 1
+    assert metrics["curriculum/task_rew_mean"] == pytest.approx(0.4)
+    assert metrics["curriculum/ep_len_mean"] == pytest.approx(60.0)
+
+
+def test_an_empty_deque_gives_a_nan_mean_and_length_zero():
+    metrics = _gated_adapter("uniform", [], [120, 140]).on_iteration(0)
+    assert metrics["curriculum/task_deque_len"] == 0 and math.isnan(metrics["curriculum/task_rew_mean"])
+    assert metrics["curriculum/ep_len_mean"] == pytest.approx(130.0)
+    metrics = _gated_adapter("uniform", [0.6], []).on_iteration(0)
+    assert metrics["curriculum/ep_len_deque_len"] == 0 and math.isnan(metrics["curriculum/ep_len_mean"])
+    assert metrics["curriculum/task_rew_mean"] == pytest.approx(0.6)
+
+
+def test_the_fixed_schedule_logs_no_deque_metrics():
+    metrics = _gated_adapter("fixed", [0.2, 0.4], [100]).on_iteration(0)
+    assert "curriculum/epoch" in metrics              # the curriculum metrics are there, the deque ones are not
+    assert not set(DEQUE_METRICS) & metrics.keys()
