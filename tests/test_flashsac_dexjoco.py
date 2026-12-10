@@ -158,6 +158,23 @@ def test_step_reports_final_obs_and_the_means_of_the_episodes_that_ended(wrapper
     assert means[f"env/{fake_sim.FOOD_RISE}"].mean == pytest.approx(fake_sim.FAKE_RISE_PER_STEP * SUCCESS_STEP)
 
 
+def test_step_reports_the_mean_training_return_of_the_episodes_that_ended(wrapper: Any) -> None:
+    wrapper.reset()
+    action = torch.zeros(NUM_ENVS, wrapper.num_actions)
+    *_, first = wrapper.step(action)
+    assert all(m.metric != "train/return" for m in first["episode_means"])
+    # The fake pays 0 on the first step and 1 on the success step: each episode's return is 1.
+    *_, second = wrapper.step(action)
+    returns = [(m.mean, m.episodes) for m in second["episode_means"] if m.metric == "train/return"]
+    assert returns == [(1.0, NUM_ENVS)]
+    # The sums restart with the new episode: its first step pays 0, so nothing is left over.
+    *_, third = wrapper.step(action)
+    assert all(m.metric != "train/return" for m in third["episode_means"])
+    *_, fourth = wrapper.step(action)
+    returns = [(m.mean, m.episodes) for m in fourth["episode_means"] if m.metric == "train/return"]
+    assert returns == [(1.0, NUM_ENVS)]
+
+
 def test_progress_without_a_value_does_not_count_as_an_episode(wrapper: Any) -> None:
     wrapper.reset()
     real_step = wrapper.pool.step
