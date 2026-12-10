@@ -280,3 +280,36 @@ def test_the_policy_gets_the_observation_the_last_reset_or_step_returned(
     assert len(received) == len(returned) - 1
     for step, (observation, expected) in enumerate(zip(received, returned)):
         torch.testing.assert_close(observation, expected, msg=f"step {step}")
+
+
+HAND_SIDES = ("left", "right")
+
+
+@pytest.mark.sim
+def test_the_recorded_hand_dofs_are_each_hand_entitys_dofs_at_the_scored_instant_before_the_reset(
+    eval_env: BaseEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Our own tap at the instant the ADD is scored: right after _compute_intermediate_values, inside the step.
+    scored: dict[str, list[FloatArray]] = {side: [] for side in HAND_SIDES}
+    compute_intermediate_values = eval_env._compute_intermediate_values  # pyright: ignore[reportPrivateUsage]
+
+    def tapped() -> None:
+        compute_intermediate_values()
+        for side in HAND_SIDES:
+            dofs = eval_env.robots[side].entity.get_dofs_position()
+            scored[side].append(dofs.detach().cpu().numpy().astype(np.float64))
+
+    monkeypatch.setattr(eval_env, "_compute_intermediate_values", tapped)
+    trajectory, _ = _rollout(eval_env, POLICY_SEED)
+    num_steps = eval_env.max_episode_length
+    for side in HAND_SIDES:
+        entity = eval_env.robots[side].entity
+        recorded = getattr(trajectory, f"{side}_hand_dof_pos")
+        assert recorded.shape == (num_steps, eval_env.num_envs, entity.n_dofs), side
+        assert recorded.dtype == np.float64, side
+        assert np.isfinite(recorded).all(), side
+        assert (recorded != recorded[0]).any(), f"{side}: the hand never moved over the episode"
+        assert len(scored[side]) == num_steps
+        np.testing.assert_array_equal(recorded, np.stack(scored[side]), err_msg=side)
+        after_reset = entity.get_dofs_position().detach().cpu().numpy().astype(np.float64)
+        assert (recorded[-1] != after_reset).any(), f"{side}: the last step holds the reset pose, not the scored one"

@@ -30,6 +30,9 @@ from dexmachina.envs.run_spec import DexmachinaState  # noqa: E402
 NUM_FRAMES = 10
 TOP, BOTTOM = ADD_PARTS.index("top"), ADD_PARTS.index("bottom")
 NUM_THRESHOLDS = 9
+# Two different DoF counts, so a recorder that pads the hands to one count or swaps them shows up.
+LEFT_HAND_DOFS, RIGHT_HAND_DOFS = 3, 5
+HAND_FIELDS = ("left_hand_dof_pos", "right_hand_dof_pos")
 
 
 def _trajectory(add: np.ndarray, nan_from: list[int] | None = None) -> Trajectory:
@@ -41,6 +44,8 @@ def _trajectory(add: np.ndarray, nan_from: list[int] | None = None) -> Trajector
         object_joint_pos=np.zeros((steps, envs, 1)), add=add, dropped=np.zeros((steps, envs), dtype=bool),
         demo_frame=np.zeros((steps, envs), dtype=np.int64),
         nan_from=np.array(nan_from if nan_from is not None else [NEVER_NAN] * envs),
+        left_hand_dof_pos=np.zeros((steps, envs, LEFT_HAND_DOFS)),
+        right_hand_dof_pos=np.zeros((steps, envs, RIGHT_HAND_DOFS)),
     )  # fmt: skip
 
 
@@ -133,6 +138,41 @@ def test_nan_and_drop_rates_count_envs() -> None:
     assert result.drop_rate == 0.25
 
 
+def _hand_dofs(step: int, num_envs: int, num_dofs: int, sign: float) -> np.ndarray:
+    """Distinct per step, env and DoF: step + DoF / 100 + 1000 * env, times `sign` (+1 left, -1 right)."""
+    return sign * (step + np.arange(num_dofs)[None, :] / 100 + 1000.0 * np.arange(num_envs)[:, None])
+
+
+def _left_dofs(step: int, num_envs: int = 1) -> np.ndarray:
+    return _hand_dofs(step, num_envs, LEFT_HAND_DOFS, 1.0)
+
+
+def _right_dofs(step: int, num_envs: int = 1) -> np.ndarray:
+    return _hand_dofs(step, num_envs, RIGHT_HAND_DOFS, -1.0)
+
+
+def _step_values(
+    step: int,
+    num_envs: int = 1,
+    *,
+    reset: bool | list[bool] | None = None,
+    nan: list[bool] | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """The fields of `_step`'s record, unbuilt."""
+    last = step == NUM_FRAMES - 1
+    values: dict[str, Any] = dict(
+        object_root_pos=np.full((num_envs, 3), float(step)), object_root_quat=np.ones((num_envs, 4)),
+        object_joint_pos=np.full((num_envs, 1), float(step)), add=np.full((num_envs, len(ADD_PARTS)), step / 100),
+        nan_mask=np.array(nan if nan is not None else [False] * num_envs),
+        reset_mask=np.broadcast_to(np.array(last if reset is None else reset), (num_envs,)).copy(),
+        dropped=np.zeros(num_envs, dtype=bool),
+        demo_frame=np.full(num_envs, paired_demo_frame(step, NUM_FRAMES), dtype=np.int64),
+        left_hand_dof_pos=_left_dofs(step, num_envs), right_hand_dof_pos=_right_dofs(step, num_envs),
+    )  # fmt: skip
+    return {**values, **overrides}
+
+
 def _step(
     step: int,
     num_envs: int = 1,
@@ -142,16 +182,7 @@ def _step(
     **overrides: Any,
 ):
     """A record for step `step` of a NUM_FRAMES episode; ADD of every part equals step / 100."""
-    last = step == NUM_FRAMES - 1
-    values: dict[str, Any] = dict(
-        object_root_pos=np.full((num_envs, 3), float(step)), object_root_quat=np.ones((num_envs, 4)),
-        object_joint_pos=np.full((num_envs, 1), float(step)), add=np.full((num_envs, len(ADD_PARTS)), step / 100),
-        nan_mask=np.array(nan if nan is not None else [False] * num_envs),
-        reset_mask=np.broadcast_to(np.array(last if reset is None else reset), (num_envs,)).copy(),
-        dropped=np.zeros(num_envs, dtype=bool),
-        demo_frame=np.full(num_envs, paired_demo_frame(step, NUM_FRAMES), dtype=np.int64),
-    )  # fmt: skip
-    return StepRecord(**{**values, **overrides})
+    return StepRecord(**_step_values(step, num_envs, reset=reset, nan=nan, **overrides))
 
 
 def _recorder(num_envs: int = 1) -> EvalRecorder:
@@ -309,6 +340,113 @@ def test_a_saved_trajectory_is_never_overwritten(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError, match="exists already"):
         save_trajectory(path, _trajectory(_constant_add(0.05, 0.05, steps=2)))
     assert load_trajectory(path).add.max() == 0.01
+
+
+@pytest.mark.parametrize("name", HAND_FIELDS)
+def test_a_step_record_without_a_hand_field_cannot_be_built(name: str) -> None:
+    values = _step_values(0)
+    del values[name]
+    with pytest.raises(TypeError, match=rf"missing .*'{name}'"):
+        StepRecord(**values)
+
+
+def test_the_trajectory_stacks_each_hands_dofs_per_step_with_that_hands_own_dof_count() -> None:
+    recorder = _recorder(num_envs=2)
+    for step in range(NUM_FRAMES):
+        recorder.record(_step(step, num_envs=2))
+    trajectory = recorder.trajectory("h", "c", "s", "d")
+    assert trajectory.left_hand_dof_pos.shape == (NUM_FRAMES, 2, LEFT_HAND_DOFS)
+    assert trajectory.right_hand_dof_pos.shape == (NUM_FRAMES, 2, RIGHT_HAND_DOFS)
+    np.testing.assert_array_equal(trajectory.left_hand_dof_pos, np.stack([_left_dofs(t, 2) for t in range(NUM_FRAMES)]))
+    np.testing.assert_array_equal(
+        trajectory.right_hand_dof_pos, np.stack([_right_dofs(t, 2) for t in range(NUM_FRAMES)])
+    )
+
+
+def test_the_recorder_stores_copies_of_the_hand_dofs() -> None:
+    recorder = _recorder()
+    record = _step(0)
+    recorder.record(record)
+    record.left_hand_dof_pos[:] = 5.0
+    record.right_hand_dof_pos[:] = 5.0
+    for step in range(1, NUM_FRAMES):
+        recorder.record(_step(step))
+    trajectory = recorder.trajectory("h", "c", "s", "d")
+    np.testing.assert_array_equal(trajectory.left_hand_dof_pos[0], _left_dofs(0))
+    np.testing.assert_array_equal(trajectory.right_hand_dof_pos[0], _right_dofs(0))
+
+
+@pytest.mark.parametrize("name", HAND_FIELDS)
+def test_a_hand_record_with_the_wrong_number_of_envs_raises(name: str) -> None:
+    num_dofs = LEFT_HAND_DOFS if name == "left_hand_dof_pos" else RIGHT_HAND_DOFS
+    with pytest.raises(ValueError, match=rf"{name} has 2 rows, expected one per env \(1\)"):
+        _recorder().record(_step(0, num_envs=1, **{name: np.zeros((2, num_dofs))}))
+
+
+def test_a_nan_env_holds_nan_hand_dofs_from_its_first_nan_step_on_even_after_its_flag_clears() -> None:
+    nan_step, garbage = 3, 7.0
+    recorder = _recorder(num_envs=2)
+    for step in range(NUM_FRAMES):
+        last = step == NUM_FRAMES - 1
+        left, right = _left_dofs(step, 2), _right_dofs(step, 2)
+        if step > nan_step:  # the NaN env's new episode after its reset
+            left[0], right[0] = garbage, garbage
+        recorder.record(
+            _step(
+                step, num_envs=2, nan=[step == nan_step, False], reset=[step == nan_step or last, last],
+                left_hand_dof_pos=left, right_hand_dof_pos=right,
+            )
+        )  # fmt: skip
+    trajectory = recorder.trajectory("h", "c", "s", "d")
+    for name, expected in (("left_hand_dof_pos", _left_dofs), ("right_hand_dof_pos", _right_dofs)):
+        recorded = getattr(trajectory, name)
+        expected_rows = np.stack([expected(t, 2) for t in range(NUM_FRAMES)])
+        np.testing.assert_array_equal(recorded[:nan_step, 0], expected_rows[:nan_step, 0], err_msg=name)
+        assert np.isnan(recorded[nan_step:, 0]).all(), name
+        np.testing.assert_array_equal(recorded[:, 1], expected_rows[:, 1], err_msg=name)
+
+
+def test_the_hand_dofs_do_not_enter_the_score() -> None:
+    trajectory = _trajectory(_constant_add(0.015, 0.03), nan_from=[NEVER_NAN])
+    other_hands = replace(
+        trajectory,
+        left_hand_dof_pos=np.full_like(trajectory.left_hand_dof_pos, np.nan),
+        right_hand_dof_pos=np.full_like(trajectory.right_hand_dof_pos, 1e3),
+    )
+    assert score(other_hands) == score(trajectory)
+
+
+def test_a_saved_trajectory_loads_back_both_hands_dofs(tmp_path: Path) -> None:
+    steps = 4
+    left = np.stack([_left_dofs(t) for t in range(steps)])
+    right = np.stack([_right_dofs(t) for t in range(steps)])
+    left[2:], right[2:] = np.nan, np.nan
+    trajectory = replace(
+        _trajectory(_constant_add(0.015, 0.03, steps=steps), nan_from=[2]),
+        left_hand_dof_pos=left,
+        right_hand_dof_pos=right,
+    )
+    path = tmp_path / "trajectory.npz"
+    save_trajectory(path, trajectory)
+    loaded = load_trajectory(path)
+    np.testing.assert_array_equal(loaded.left_hand_dof_pos, left)
+    np.testing.assert_array_equal(loaded.right_hand_dof_pos, right)
+    assert loaded.left_hand_dof_pos.dtype == loaded.right_hand_dof_pos.dtype == np.float64
+
+
+def test_a_trajectory_file_saved_without_the_hand_fields_is_refused_naming_them(tmp_path: Path) -> None:
+    # The fields a Trajectory had before the hands were recorded.
+    steps, envs = 2, 1
+    path = tmp_path / "before_hands.npz"
+    np.savez(
+        path, hand="h", clip="c", spec_hash="s", dexmachina_sha="d",
+        object_root_pos=np.zeros((steps, envs, 3)), object_root_quat=np.zeros((steps, envs, 4)),
+        object_joint_pos=np.zeros((steps, envs, 1)), add=np.zeros((steps, envs, len(ADD_PARTS))),
+        dropped=np.zeros((steps, envs), dtype=bool), demo_frame=np.zeros((steps, envs), dtype=np.int64),
+        nan_from=np.array([NEVER_NAN]),
+    )  # fmt: skip
+    with pytest.raises(ValueError, match=r"lacks \['left_hand_dof_pos', 'right_hand_dof_pos'\]"):
+        load_trajectory(path)
 
 
 SAVED_STATE = DexmachinaState("a" * 40, False, None)
