@@ -84,6 +84,19 @@ def _train_env(vec_env_class=FakeDexVecEnv):
     return dex.DexMachinaTrainEnv(_cfg(), vec_env=vec_env)
 
 
+def test_curriculum_horizon_is_the_rounded_up_run_length_when_total_steps_is_not_a_multiple_of_the_batch():
+    from dexhand_ppo.config import num_iterations
+
+    batch = NUM_ENVS * NUM_STEPS
+    cfg = _cfg()
+    cfg.total_steps = 7 * batch + 1  # floor would give 7 iterations, the run trains 8
+    vec_env = FakeDexVecEnv(FakeTrainEnv())
+    vec_env.spec = SPEC
+    adapter = dex.DexMachinaTrainEnv(cfg, vec_env=vec_env)
+    assert num_iterations(cfg) == 8
+    assert adapter.total_env_steps == 8 * batch
+
+
 @pytest.fixture
 def adapter():
     return _train_env()
