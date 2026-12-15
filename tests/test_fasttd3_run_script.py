@@ -4,6 +4,7 @@ The real script runs against a temporary copy of the layout it needs, with a fak
 "training" writes the checkpoints train.py would write, and the fake "evaluation" records its arguments.
 """
 
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 REPO_ROOT = Path(__file__).parents[1]
 SEEDS = 3
 NUM_TRAIN_ENVS = 2048
-TOTAL_TIMESTEPS = 50_000_000 // NUM_TRAIN_ENVS
+TOTAL_TIMESTEPS = math.ceil(50_000_000 / NUM_TRAIN_ENVS)
 STEP_CHECKPOINT = f"step{TOTAL_TIMESTEPS // 2}.pt"
 
 FAKE_UV = r"""#!/bin/bash
@@ -28,7 +29,7 @@ case "$*" in
         echo "export WANDB_PROJECT=fake-project" ;;
     "python fast_td3/train.py "*)
         exp_name=$(echo "$*" | sed -E 's/.*--exp_name ([^ ]+).*/\1/')
-        echo "train $exp_name" >> "$FAKE_LOG"
+        echo "train $*" >> "$FAKE_LOG"
         ckpt_dir="models/FastTD3/${exp_name}/20261124_000000"
         mkdir -p "$ckpt_dir"
         touch "$ckpt_dir/$FAKE_STEP_CHECKPOINT" "$ckpt_dir/best.pt"
@@ -107,6 +108,22 @@ def test_each_run_evaluates_the_step_checkpoint_and_the_final_checkpoint(tmp_pat
     assert len(runs) == SEEDS
     for evaluations in runs:
         assert evaluated_checkpoints(evaluations) == [STEP_CHECKPOINT, "final.pt"]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_each_run_trains_the_benchmark_budget_rounded_up_like_dexmachina(tmp_path):
+    benchmark_task = pytest.importorskip("dexmachina.envs.benchmark_task", reason="needs genesis and dexmachina")
+    result, calls = run_train_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+
+    trainings = [call.split() for call in calls if call.startswith("train ")]
+    assert len(trainings) == SEEDS
+    for words in trainings:
+        num_envs = int(words[words.index("--num_envs") + 1])
+        total_timesteps = int(words[words.index("--total_timesteps") + 1])
+        assert total_timesteps == benchmark_task.interaction_steps(
+            benchmark_task.BENCHMARK_BUDGET_ENV_STEPS, num_envs
+        ), "train.sh must train dexmachina's benchmark budget, rounded up to whole vec-env steps"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")

@@ -58,10 +58,14 @@ for seed in "${seeds[@]}"; do
 
             run_exp_name="${hand}_${clip}_seed${seed}"
             NUM_TRAIN_ENVS=2048
-            TOTAL_TIMESTEPS=$((50000000 / NUM_TRAIN_ENVS)) # 24414 iterations
+            # Must equal BENCHMARK_BUDGET_ENV_STEPS in dexmachina/envs/benchmark_task.py; the division rounds up like
+            # its interaction_steps, so a run does not stop short of the budget (tests/test_fasttd3_run_script.py).
+            BUDGET_ENV_STEPS=50000000
+            TOTAL_TIMESTEPS=$(( (BUDGET_ENV_STEPS + NUM_TRAIN_ENVS - 1) / NUM_TRAIN_ENVS ))
             SAVE_INTERVAL=$((TOTAL_TIMESTEPS / 2))
             EVAL_INTERVAL=$((TOTAL_TIMESTEPS / 4))
-            BUFFER_SIZE=8192
+            # The buffer of the earlier 50M-step FastTD3 runs with seeds 1000 and 2000.
+            BUFFER_SIZE=4096
 
             # Configure agent-specific parameters
             AGENT_ARGS=( "--agent" "${AGENT}" )
