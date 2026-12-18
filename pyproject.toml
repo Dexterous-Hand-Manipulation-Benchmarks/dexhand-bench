@@ -52,6 +52,9 @@ fasttd3 = [
     "pygame",
     "stable-baselines3",
     "tqdm",
+    # torch.compile imports triton, whose runtime/build.py imports setuptools; triton 3.2.0 does not declare it and
+    # torch 2.6.0 does only for Python >= 3.12.
+    "setuptools",
 ]
 reppo = [
     "reppo",

@@ -362,3 +362,15 @@ def test_the_in_loop_evaluation_logs_diagnostics_never_benchmark_or_best_keys(tr
     assert keys >= IN_LOOP_EVAL_KEYS
     assert not {key for key in keys if key.startswith(("eval/", "best/", "benchmark/"))}
     assert not list(work_dir.glob("models/FastTD3/*/*/best.pt"))
+
+
+@pytest.mark.skipif(importlib.util.find_spec("triton") is None, reason="torch ships triton only on Linux x86_64")
+def test_torch_compile_can_load_triton_which_builds_its_gpu_kernels():
+    # train.py compiles by default (the tests above pass --no_compile); CPU runs never load triton.
+    try:
+        importlib.import_module("triton")
+    except ModuleNotFoundError as error:
+        pytest.fail(
+            f"torch.compile on the GPU would fail: triton needs {error.name!r}, missing from the fasttd3 extra; "
+            "add it to the extra in pyproject.toml"
+        )
