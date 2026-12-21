@@ -285,9 +285,9 @@ def test_the_staged_reward_trains_on_the_shaped_reward_and_success_on_the_task_r
         env.reset()
         rewards[choice] = [env.step(torch.zeros(NUM_ENVS, env.num_actions))[1] for _ in range(SUCCESS_STEP)]
     assert [float(r[0]) for r in rewards["success"]] == [0.0, 1.0]
-    # The fake's wrist-food distance is FAKE_START_DISTANCE at reset and falls by 1 per step.
+    # The fake's wrist-food distance is FAKE_START_DISTANCE at reset and falls by 1 per step; a success ends at 0.
     start, gamma = fake_sim.FAKE_START_DISTANCE, fake_sim.FAKE_GAMMA
-    expected = [gamma * (start - 1) - start, staged_reward.SUCCESS_SCALE + gamma * (start - 2) - (start - 1)]
+    expected = [gamma * (start - 1) - start, staged_reward.SUCCESS_SCALE - (start - 1)]
     assert [float(r[0]) for r in rewards["staged"]] == pytest.approx(expected)
 
 

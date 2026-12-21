@@ -25,11 +25,12 @@ class PotentialShaping:
     """A `TorchVecEnv` whose reward is `success_scale * r + gamma * Phi(s') - Phi(s)`, where `r` is the wrapped env's
     reward (its task reward, e.g. 1 on success).
 
-    `Phi(s')` of an ending step is the potential of the episode's last sample, so a success or a time-out keeps it;
-    where no sample exists (a diverged simulation) it is 0. `Phi(s)` of an episode's first step is the potential of its
-    reset state. `gamma` must be the discount every method trains with: with any other discount, holding a high
-    potential pays a reward of its own. Resetting single envs of the wrapped env directly (bypassing this layer) would
-    leave their previous potential stale.
+    `Phi(s')` of a terminated step (a success, a diverged simulation) is 0: nothing is bootstrapped after it, so a
+    potential kept there would be paid out and could change which policy is best. A time-out keeps the potential of the
+    episode's last sample; the learner must bootstrap from that state (`final_obs`). `Phi(s)` of an episode's first step
+    is the potential of its reset state. `gamma` must be the discount every method trains with: with any other
+    discount, holding a high potential pays a reward of its own. Resetting single envs of the wrapped env directly
+    (bypassing this layer) would leave their previous potential stale.
     """
 
     def __init__(self, env: TorchVecEnv, potential: Potential, gamma: float, success_scale: float) -> None:
@@ -68,7 +69,7 @@ class PotentialShaping:
             raise RuntimeError("step() before reset(): the shaping needs the reset state's potential; call reset().")
         obs, reward, terminated, truncated, info = self.env.step(actions)
         after = self._potential(_progress(info, STEP_PROGRESS))
-        after = torch.where(after.isnan(), torch.zeros_like(after), after)
+        after = torch.where(terminated, torch.zeros_like(after), after)
         shaped = self._success_scale * reward + self._gamma * after - self._previous
         self._previous = self._potential(_progress(info, OBS_PROGRESS))
         return obs, shaped, terminated, truncated, info
