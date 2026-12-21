@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import platform
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -93,3 +95,27 @@ def isolate_hand_cfgs(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_hand_cfgs(monkeypatch):
     """Isolate the hand configs for the duration of one test."""
     isolate_hand_cfgs(monkeypatch)
+
+
+# The checkouts whose commits a dexhand-ppo DexMachina score is tied to (eval_dexmachina refuses a dirty one).
+SCORED_CHECKOUTS = ("dexmachina", "genesis", "dexhand_ppo")
+
+
+@pytest.fixture
+def clean_checkouts():
+    """Skips unless the dexmachina, Genesis and dexhand-ppo checkouts have no uncommitted or untracked changes (as in
+    CI), naming the dirty ones: a reportable evaluation needs all three clean."""
+    dirty = []
+    for package in SCORED_CHECKOUTS:
+        package_spec = importlib.util.find_spec(package)
+        if package_spec is None or package_spec.origin is None:
+            pytest.skip(f"{package} is not installed")
+        directory = str(Path(package_spec.origin).parent)
+        root = subprocess.run(["git", "-C", directory, "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True,
+                                check=True).stdout
+        if status.strip():
+            dirty.append(f"{package} ({root})")
+    if dirty:
+        pytest.skip(f"needs clean checkouts; dirty: {', '.join(dirty)}")

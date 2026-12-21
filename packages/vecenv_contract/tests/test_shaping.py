@@ -1,5 +1,6 @@
 """Potential-based shaping telescopes over each episode, across same-step autoresets and diverged ends."""
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,7 +30,8 @@ class Causes(EndCauses):
 
 
 class ScriptedEnv:
-    """One env; step t of an episode reaches progress level t + RESET_LEVEL. The script names how each step ends."""
+    """One env; step t of an episode reaches progress level t + RESET_LEVEL. The script names how each step ends;
+    "missing" is a step that goes on although its sample is NaN, which no env should produce."""
 
     device = "cpu"
     num_envs = 1
@@ -52,8 +54,8 @@ class ScriptedEnv:
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         end = self._ends.pop(0)
         self._age += 1
-        sample = torch.tensor([float("nan") if end == "nan" else self._age + RESET_LEVEL])
-        ended = end != "none"
+        sample = torch.tensor([float("nan") if end in ("nan", "missing") else self._age + RESET_LEVEL])
+        ended = end not in ("none", "missing")
         if ended:
             self._age = 0
         shown = torch.tensor([RESET_LEVEL]) if ended else sample
@@ -93,10 +95,10 @@ def discounted(rewards: list[float]) -> float:
     return sum(GAMMA**t * r for t, r in enumerate(rewards))
 
 
-def test_each_episodes_return_telescopes_to_success_plus_last_potential_minus_reset_potential() -> None:
+def test_a_success_returns_no_potential_and_a_time_out_keeps_its_last_one() -> None:
     rewards, _, _ = shaped_rewards(["none", "success", "none", "none", "horizon"])
     first, second = rewards[:2], rewards[2:]
-    assert discounted(first) == pytest.approx(SUCCESS_SCALE * GAMMA + GAMMA**2 * (2 + RESET_LEVEL) - RESET_LEVEL)
+    assert discounted(first) == pytest.approx(SUCCESS_SCALE * GAMMA - RESET_LEVEL)
     assert discounted(second) == pytest.approx(GAMMA**3 * (3 + RESET_LEVEL) - RESET_LEVEL)
 
 
@@ -104,6 +106,11 @@ def test_a_diverged_end_takes_the_previous_potential_back() -> None:
     rewards, _, _ = shaped_rewards(["none", "nan", "none"])
     assert rewards[1] == pytest.approx(-(1 + RESET_LEVEL))
     assert rewards[2] == pytest.approx(GAMMA * (1 + RESET_LEVEL) - RESET_LEVEL)  # the next episode starts at its reset
+
+
+def test_a_missing_sample_of_a_running_episode_is_not_hidden() -> None:
+    rewards, terminated, _ = shaped_rewards(["none", "missing"])
+    assert not terminated[1] and math.isnan(rewards[1])
 
 
 def test_terminated_and_truncated_pass_through_unchanged() -> None:

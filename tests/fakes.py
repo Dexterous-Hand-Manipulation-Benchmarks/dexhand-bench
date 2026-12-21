@@ -1,3 +1,4 @@
+import types
 from typing import Any
 
 import torch
@@ -90,3 +91,44 @@ class FakeDexVecEnv:
 
     def close(self):
         pass
+
+
+class FakeWandbRun:
+    """What ``wandb.init`` returns: records what is logged, the summary and ``finish`` calls."""
+
+    def __init__(self) -> None:
+        self.logged: list[dict] = []
+        self.summary: dict = {}
+        self.finish_calls = 0
+
+    def log(self, data, *args, **kwargs):
+        self.logged.append(dict(data))
+
+    def finish(self, *args, **kwargs):
+        self.finish_calls += 1
+
+
+class FakeWandb(types.ModuleType):
+    """A ``wandb`` module for ``sys.modules`` (no test reaches W&B): ``init`` is recorded, appends "wandb.init" to the
+    caller's ``events`` (so its order against other steps shows) and returns one ``FakeWandbRun``."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__("wandb")
+        self.events = events
+        self.init_calls: list[dict] = []
+        self.run = FakeWandbRun()
+        self.summary = self.run.summary
+
+    def init(self, *args, **kwargs):
+        self.events.append("wandb.init")
+        self.init_calls.append(kwargs)
+        return self.run
+
+    def define_metric(self, *args, **kwargs):
+        pass
+
+    def log(self, data, *args, **kwargs):
+        self.run.log(data)
+
+    def finish(self, *args, **kwargs):
+        self.run.finish()

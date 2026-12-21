@@ -1,5 +1,6 @@
 """The replay renderer: frame states and refusals (no simulator), replay fidelity and a render smoke (sim)."""
 
+import ctypes
 import os
 import subprocess
 import sys
@@ -470,6 +471,12 @@ def offscreen_gl(genesis_cpu: None) -> None:
             f"Genesis cannot get an offscreen EGL context on this machine, so nothing can be rendered: {error!r}"
         )
 
+    # Without libEGL, PyOpenGL's loader returns None instead of raising, and importing egl then fails with an
+    # AttributeError on None. PyOpenGL's EGL platform (OpenGL/platform/egl.py) loads libEGL with this same call.
+    from OpenGL.platform import ctypesloader
+
+    if ctypesloader.loadLibrary(ctypes.cdll, "EGL") is None:
+        skip(OSError("PyOpenGL cannot load libEGL (no libEGL.so or libEGL.so.<n> on the library path)"))
     try:
         from genesis.ext.pyrender.platforms import egl
         from OpenGL.error import Error as OpenGLError

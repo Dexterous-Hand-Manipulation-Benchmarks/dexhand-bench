@@ -1,10 +1,12 @@
 #!/bin/bash
 # One dexhand-ppo training run on DexMachina's benchmark task, then the evaluation of its final checkpoint.
-# Run variables (environment): HAND, CLIP, SEED, PRESET (default | baseline | reppo_budget), WANDB (1/0).
+# Run variables (environment): HAND, CLIP, SEED, PRESET (default | baseline | reppo_budget), WANDB (1/0),
+# DIAGNOSTIC (1/0; needs WANDB=0): a run that is not the protocol's (e.g. shorter than the budget) is scored into
+# diagnostic_* files instead of being refused.
 # Further Hydra overrides are passed through, e.g.:
 #   PRESET=reppo_budget SEED=1000 scripts/dexhand_ppo/train.sh ppo.kl_target=0.01
 # Smoke test on CPU without W&B:
-#   WANDB=0 scripts/dexhand_ppo/train.sh device=cpu env.num_envs=2 ppo.num_minibatches=2 total_steps=128
+#   WANDB=0 DIAGNOSTIC=1 scripts/dexhand_ppo/train.sh device=cpu env.num_envs=2 ppo.num_minibatches=2 total_steps=128
 set -e
 DHB_EXTRA=dexhand-ppo
 source "$(dirname "$0")/../common.sh"
@@ -14,6 +16,16 @@ CLIP="${CLIP:-box-30-230}"
 SEED="${SEED:-0}"
 PRESET="${PRESET:-default}"
 WANDB="${WANDB:-1}"
+DIAGNOSTIC="${DIAGNOSTIC:-0}"
+if [ "${DIAGNOSTIC}" != "0" ] && [ "${DIAGNOSTIC}" != "1" ]; then
+    echo "[ERROR] DIAGNOSTIC must be 0 or 1, got '${DIAGNOSTIC}'." >&2
+    exit 1
+fi
+if [ "${DIAGNOSTIC}" = "1" ] && [ "${WANDB}" = "1" ]; then
+    # Checked before training: the evaluation would refuse it only after the whole run.
+    echo "[ERROR] DIAGNOSTIC=1 needs WANDB=0: a diagnostic score must never reach the run's W&B run." >&2
+    exit 1
+fi
 EXP_NAME="dexhand_ppo_${PRESET}_${HAND}_${CLIP}_seed${SEED}"
 RUN_DIR="${DHB_ROOT}/logs/dexhand_ppo/${EXP_NAME}/$(date +%Y-%m-%d_%H-%M-%S)"
 
@@ -30,4 +42,5 @@ python -m dexhand_ppo.train "preset=${PRESET}" "seed=${SEED}" "env.dexmachina.ha
 # The reported score: the final checkpoint on the shared evaluation protocol.
 EVAL_ARGS=()
 if [ "${WANDB}" = "1" ]; then EVAL_ARGS=("--wandb"); fi
+if [ "${DIAGNOSTIC}" = "1" ]; then EVAL_ARGS=("--diagnostic"); fi
 python -m dexhand_ppo.eval_dexmachina --checkpoint "${RUN_DIR}/checkpoints/final.pt" "${EVAL_ARGS[@]}"

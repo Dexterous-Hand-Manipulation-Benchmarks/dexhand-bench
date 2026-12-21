@@ -1,4 +1,5 @@
 """dexhand-ppo's DexMachina training adapter against fake envs (no simulator)."""
+import json
 from dataclasses import replace
 
 import pytest
@@ -174,12 +175,15 @@ def test_score_metrics_logs_every_score_under_its_field_name():
     assert dex.DexMachinaEvaluator.selection_metric in dex.score_metrics("eval/", scored)
 
 
-@pytest.mark.parametrize("override", [{"seed": 1}, {"env": {"dexmachina": {"clip": "mixer-0-150"}}}])
+# the last case is no task choice: the whole config is compared, as eval_dexjoco does
+@pytest.mark.parametrize("override", [{"seed": 1}, {"env": {"dexmachina": {"clip": "mixer-0-150"}}},
+                                      {"ppo": {"gae_lambda": 0.9}}])
 def test_a_checkpoint_from_another_run_is_refused(override):
     from dexhand_ppo.eval_dexmachina import check_checkpoint_belongs_to_run
-    from dexmachina.envs.benchmark_task import RunChoices, benchmark_spec
 
-    run = benchmark_spec(RunChoices(hand="allegro_hand", clip="box-30-230", seed=0, num_envs=NUM_ENVS))
-    check_checkpoint_belongs_to_run(_cfg(), run)  # its own run: accepted
+    # config.json as train() writes it, read back
+    run_cfg = json.loads(json.dumps(OmegaConf.to_container(_cfg(), resolve=True)))
+    check_checkpoint_belongs_to_run(OmegaConf.to_container(_cfg(), resolve=True), run_cfg)  # its own run: accepted
     with pytest.raises(ValueError, match="copied from another run"):
-        check_checkpoint_belongs_to_run(OmegaConf.merge(_cfg(), override), run)
+        check_checkpoint_belongs_to_run(OmegaConf.to_container(OmegaConf.merge(_cfg(), override), resolve=True),
+                                        run_cfg)
