@@ -21,6 +21,7 @@ fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco
 pytest.importorskip("fast_td3.fast_td3_utils", reason="needs the fasttd3 extra")
 
 ENV_NAME = "dexjoco|fake|fake"
+AGENTS = ("fasttd3", "fasttd3_simbav2")
 NUM_ENVS = 2
 GAMMA = fake_sim.FAKE_GAMMA
 HORIZON = fake_sim.FAKE_HORIZON
@@ -110,12 +111,14 @@ class Targets:
         return rows.tolist()
 
 
-@pytest.fixture
-def critic_targets(train_run: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> Callable[..., Targets]:
+@pytest.fixture(params=AGENTS)
+def critic_targets(
+    train_run: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Callable[..., Targets]:
     """The critic targets of the last update of a training run, with a critic whose values the test knows."""
 
     def run(**ends: Any) -> Targets:
-        import fast_td3
+        from agent_builders import AGENT_MODULES
         from fast_td3_utils import SimpleReplayBuffer
 
         start_steps: list[torch.Tensor] = []
@@ -127,8 +130,9 @@ def critic_targets(train_run: Callable[..., Path], monkeypatch: pytest.MonkeyPat
                 start_steps.append(batch["observations"][:, fake_sim.STEP_ENTRY].clone())
                 return batch
 
-        real_forward = fast_td3.DistributionalQNetwork.forward
-        real_projection = fast_td3.Critic.projection
+        agent_module = AGENT_MODULES[request.param]
+        real_forward = agent_module.DistributionalQNetwork.forward
+        real_projection = agent_module.Critic.projection
 
         def value_of_the_step_shown(self: Any, obs: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
             support = torch.linspace(self.v_min, self.v_max, self.num_atoms)
@@ -141,10 +145,11 @@ def critic_targets(train_run: Callable[..., Path], monkeypatch: pytest.MonkeyPat
             targets.append(self.get_value(projected[0]))
             return projected
 
-        monkeypatch.setattr(fast_td3.DistributionalQNetwork, "forward", value_of_the_step_shown)
-        monkeypatch.setattr(fast_td3.Critic, "projection", recording_projection)
+        monkeypatch.setattr(agent_module.DistributionalQNetwork, "forward", value_of_the_step_shown)
+        monkeypatch.setattr(agent_module.Critic, "projection", recording_projection)
         train_run(
-            "--total_timesteps", str(ITERATIONS), "--learning_starts", str(ITERATIONS - 2), "--batch_size", "256",
+            "--agent", request.param, "--batch_size", "256",
+            "--total_timesteps", str(ITERATIONS), "--learning_starts", str(ITERATIONS - 2),
             "--v_min", str(SUPPORT[0]), "--v_max", str(SUPPORT[1]), "--eval_interval", "0", "--no_obs_normalization",
             buffer_class=RecordingBuffer, **ends,
         )  # fmt: skip
@@ -205,7 +210,7 @@ def test_the_staged_support_reaches_twice_the_highest_potential_both_ways(adapte
     assert adapter.CRITIC_SUPPORTS["staged"] == (-2 * highest, 2 * highest)
 
 
-@pytest.mark.parametrize("agent", ["fasttd3", "fasttd3_simbav2"])
+@pytest.mark.parametrize("agent", AGENTS)
 def test_the_staged_support_does_not_bias_values_near_the_top_of_the_lift_stage(
     adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch, agent: str
 ) -> None:
@@ -356,8 +361,12 @@ def test_a_dirty_dexjoco_checkout_is_refused_unless_allowed(
     assert adapter.checked_checkout_state(sys.executable, allow_dirty=True) == dirty
 
 
-# Enough iterations for one log (every 100) and two evaluations; the scenes are told apart by their seeds.
-SHORT_RUN = ("--total_timesteps", "102", "--learning_starts", "5", "--batch_size", "8", "--eval_interval", "60")
+# The agent the script trains by default, with networks small enough for a CPU. Enough iterations for one log (every
+# 100) and two evaluations; the scenes are told apart by their seeds.
+SHORT_RUN = (
+    "--agent", "fasttd3_simbav2", "--actor_hidden_dim", "16", "--critic_hidden_dim", "16",
+    "--total_timesteps", "102", "--learning_starts", "5", "--batch_size", "8", "--eval_interval", "60",
+)  # fmt: skip
 VALIDATION_SEEDS = (30, 31, 32)
 TEST_SEEDS = (10, 11, 12, 13, 14, 15)
 
