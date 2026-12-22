@@ -14,28 +14,30 @@ if [[ "$WORKER_PYTHON" != /* || ! -x "$WORKER_PYTHON" ]]; then
     exit 1
 fi
 
+# FastTD3 + SimbaV2; run the script with AGENT=fasttd3 for plain FastTD3.
+source "${DHB_ROOT}/scripts/fasttd3/agent_args.sh"
+
 cd "${DHB_ROOT}/algorithms/FastTD3" || exit 1
 
 # Budget, replay, discount and critic support are not set here: they are the defaults of DexJoCoArgs
 # (fast_td3/hyperparams.py) or follow from the task.
-AGENT="fasttd3"
 REWARD="success"
 hand="inspire"
 task="pick_bucket"
 seeds=( 0 1000 2000 )
 
 for seed in "${seeds[@]}"; do
-    run_exp_name="dexjoco_${hand}_${task}_${REWARD}_seed${seed}"
+    run_exp_name="dexjoco_${AGENT}_${hand}_${task}_${REWARD}_seed${seed}"
 
     echo "[START] Training ${run_exp_name} (Agent: ${AGENT})"
     python fast_td3/train.py \
         --env_name "dexjoco|${hand}|${task}" \
         --worker_python "${WORKER_PYTHON}" \
         --reward "${REWARD}" \
-        --agent "${AGENT}" \
+        "${AGENT_ARGS[@]}" \
         --exp_name "${run_exp_name}" \
         --project "${WANDB_PROJECT}" \
-        --group_name "FastTD3_DexJoCo" \
+        --group_name "${GROUP_NAME}_DexJoCo" \
         --seed "${seed}"
 
     LATEST_TS_DIR=$(ls -td "models/FastTD3/${run_exp_name}"/*/ 2>/dev/null | head -n 1)

@@ -91,6 +91,9 @@ Log in to W&B once with `uv run wandb login`.
 | `scripts/slurm/submit.sh <reppo\|ppo\|dexhand-ppo>` | Submit a cluster job with the `slurm` settings from `configs/` |
 | `scripts/analysis/get_training_data.py` | Export training curves from W&B to CSV (`--group all` for every method) |
 
+`train.sh` and `train_dexjoco.sh` of FastTD3 train the SimbaV2 agent; set `AGENT=fasttd3`
+for plain FastTD3.
+
 All scripts use the uv environment of their method and the W&B settings from
 `configs/`, and can be started from any directory. Run variables of the SLURM
 jobs pass through, e.g. `HAND=xhand SEED=1 scripts/slurm/submit.sh ppo`.

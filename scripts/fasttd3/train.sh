@@ -22,9 +22,8 @@ evaluate_checkpoint() {
     }
 }
 
-# --- Algorithm Selection ---
-# Choose: "fasttd3_simbav2" (FastTD3 + SimbaV2, recommended) or "fasttd3" (plain FastTD3)
-AGENT="fasttd3_simbav2"
+# FastTD3 + SimbaV2; run the script with AGENT=fasttd3 for plain FastTD3.
+source "${DHB_ROOT}/scripts/fasttd3/agent_args.sh"
 
 # --- Define hands and clips to benchmark ---
 hands=(
@@ -66,27 +65,6 @@ for seed in "${seeds[@]}"; do
             EVAL_INTERVAL=$((TOTAL_TIMESTEPS / 4))
             # The buffer of the earlier 50M-step FastTD3 runs with seeds 1000 and 2000.
             BUFFER_SIZE=4096
-
-            # Configure agent-specific parameters
-            AGENT_ARGS=( "--agent" "${AGENT}" )
-            if [ "$AGENT" = "fasttd3_simbav2" ]; then
-                GROUP_NAME="FastTD3_SimbaV2"
-                AGENT_ARGS+=(
-                    "--actor_hidden_dim" "256"
-                    "--critic_hidden_dim" "512"
-                    "--actor_num_blocks" "1"
-                    "--critic_num_blocks" "2"
-                    "--actor_learning_rate_end" "3e-5"
-                    "--critic_learning_rate_end" "3e-5"
-                    "--weight_decay" "0.0"
-                )
-            else
-                GROUP_NAME="FastTD3"
-                AGENT_ARGS+=(
-                    "--actor_hidden_dim" "512"
-                    "--critic_hidden_dim" "1024"
-                )
-            fi
 
             echo "========================================================"
             echo "[START] Training ${GROUP_NAME}: $run_exp_name (Agent: ${AGENT})"

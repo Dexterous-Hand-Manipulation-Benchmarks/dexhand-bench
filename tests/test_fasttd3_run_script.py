@@ -55,12 +55,13 @@ esac
 
 def run_train_script(
     tmp_path: Path, *, write_final: bool = True, eval_fails: bool = False, script: str = "train.sh",
-    worker_python: str = sys.executable,
+    worker_python: str = sys.executable, agent: str | None = None,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     root = tmp_path / "repo"
     (root / "scripts/fasttd3").mkdir(parents=True)
     shutil.copy(REPO_ROOT / "scripts/common.sh", root / "scripts/common.sh")
     shutil.copy(REPO_ROOT / f"scripts/fasttd3/{script}", root / f"scripts/fasttd3/{script}")
+    shutil.copy(REPO_ROOT / "scripts/fasttd3/agent_args.sh", root / "scripts/fasttd3/agent_args.sh")
     (root / "algorithms/FastTD3").mkdir(parents=True)
     retarget = root / "environments/dexmachina/dexmachina/assets/contact_retarget/allegro_hand/s01/box_use_01.npy"
     retarget.parent.mkdir(parents=True)
@@ -82,6 +83,8 @@ def run_train_script(
     }
     if not write_final:
         env["FAKE_NO_FINAL"] = "1"
+    if agent is not None:
+        env["AGENT"] = agent
     if eval_fails:
         env["FAKE_EVAL_FAILS"] = "1"
     result = subprocess.run(
@@ -211,3 +214,33 @@ def test_an_unfinished_or_unscored_dexjoco_run_stops_the_script(tmp_path, failur
     assert result.returncode != 0
     assert sum(call.startswith("train ") for call in calls) == 1
     assert message in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize(("script", "group_suffix"), [("train.sh", ""), (DEXJOCO_SCRIPT, "_DexJoCo")])
+@pytest.mark.parametrize(
+    ("agent", "trained_agent", "group"),
+    [(None, "fasttd3_simbav2", "FastTD3_SimbaV2"), ("fasttd3", "fasttd3", "FastTD3")],
+)
+def test_the_scripts_train_simbav2_unless_agent_says_otherwise(
+    tmp_path, script, group_suffix, agent, trained_agent, group
+):
+    result, calls = run_train_script(tmp_path, script=script, agent=agent)
+    assert result.returncode == 0, result.stderr
+    trainings = [call.split() for call in calls if call.startswith("train ")]
+    assert len(trainings) == SEEDS
+    for words in trainings:
+        chosen = (words[words.index("--agent") + 1], words[words.index("--group_name") + 1])
+        assert chosen == (trained_agent, group + group_suffix), "SimbaV2 unless AGENT says otherwise"
+        assert ("--weight_decay" in words) == (trained_agent == "fasttd3_simbav2"), "each agent has its own settings"
+        if script == DEXJOCO_SCRIPT:
+            exp_name = words[words.index("--exp_name") + 1]
+            assert exp_name.startswith(f"dexjoco_{trained_agent}_inspire_"), "the agents share a checkpoint directory"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_an_unknown_agent_stops_the_dexjoco_script_before_training(tmp_path):
+    result, calls = run_train_script(tmp_path, script=DEXJOCO_SCRIPT, agent="simba")
+    assert result.returncode != 0
+    assert calls == []
+    assert "use fasttd3_simbav2 or fasttd3" in result.stderr
