@@ -181,7 +181,7 @@ def test_a_diverged_end_is_a_terminal_row_with_reward_zero(critic_targets: Any) 
 
 
 @pytest.mark.parametrize(
-    ("reward", "support"), [("success", (0.0, 1.0)), ("staged", (-5.0, 10.0))]
+    ("reward", "support"), [("success", (0.0, 1.0)), ("staged", (-10.0, 10.0))]
 )
 def test_gamma_and_support_follow_from_the_task_and_its_reward(
     adapter: ModuleType, make_args: Any, reward: str, support: tuple[float, float]
@@ -191,7 +191,7 @@ def test_gamma_and_support_follow_from_the_task_and_its_reward(
     assert (args.gamma, args.v_min, args.v_max) == (GAMMA, *support)
 
 
-def test_the_staged_potential_stays_in_the_range_the_support_is_derived_from(adapter: ModuleType) -> None:
+def test_the_staged_support_reaches_twice_the_highest_potential_both_ways(adapter: ModuleType) -> None:
     from dexjoco_env.staged_reward import bucket_potential
 
     distance, rise, contact = torch.meshgrid(
@@ -200,9 +200,38 @@ def test_the_staged_potential_stays_in_the_range_the_support_is_derived_from(ada
     potential = bucket_potential(
         {"min_wrist_food_distance": distance, "max_food_rise_in_hand": rise, "hand_food_contact": contact}
     )
-    lowest_return, _ = adapter.RETURN_RANGES["staged"]
+    highest = potential.max().item()
     assert potential.min() == 0.0
-    assert potential.max() == -lowest_return
+    assert adapter.CRITIC_SUPPORTS["staged"] == (-2 * highest, 2 * highest)
+
+
+@pytest.mark.parametrize("agent", ["fasttd3", "fasttd3_simbav2"])
+def test_the_staged_support_does_not_bias_values_near_the_top_of_the_lift_stage(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    from agent_builders import critic_class_and_kwargs
+    from dexjoco_env.upstream_tasks import BUCKET_GAMMA
+
+    # Food held at the full height, with the contact lost in every sixth step. Without a success, the shaped return
+    # from a state is exactly minus its potential.
+    potential = torch.tensor([5.0, 5.0, 5.0, 5.0, 5.0, 0.9])
+    rewards = BUCKET_GAMMA * potential.roll(-1) - potential
+    states = len(potential)
+    args = make_args(reward="staged", agent=agent)
+    adapter.apply_task_settings(args, fake_sim.fake_spec())
+    critic_class, kwargs = critic_class_and_kwargs(args, 1, 1, "cpu")
+    critic: Any = critic_class(**kwargs)
+    support = critic.q_support
+    distribution = torch.full((states, args.num_atoms), 1 / args.num_atoms)
+    # A tabular critic: each state's distribution becomes the projected target from the state after it.
+    monkeypatch.setattr(critic.qnet1, "forward", lambda obs, actions: distribution.roll(-1, 0).log())
+    for _ in range(3000):  # the start is forgotten: BUCKET_GAMMA ** 3000 is about 1e-4
+        distribution = critic.qnet1.projection(
+            torch.empty(states, 1), torch.empty(states, 1), rewards, torch.ones(states),
+            torch.full((states,), BUCKET_GAMMA), support, torch.device("cpu"),
+        )  # fmt: skip
+    values = distribution @ support
+    assert values.tolist() == pytest.approx((-potential).tolist(), abs=0.02), "the support's edge biases the values"
 
 
 def test_run_length_and_buffer_follow_from_num_envs(make_args: Any) -> None:
@@ -223,7 +252,7 @@ def test_run_length_and_buffer_follow_from_num_envs(make_args: Any) -> None:
         ({"render_interval": 10}, "--render_interval is 10"),
         ({"env_name": "dexjoco|inspire"}, "is not 'dexjoco|<hand>|<task>'"),
         ({"gamma": 0.5}, "--gamma is 0.5"),
-        ({"v_max": 0.5}, "does not cover the returns"),
+        ({"v_max": 0.5}, "does not cover"),
         ({"reward": "staged"}, "no staged potential for the task 'fake'"),
     ],
 )
@@ -472,5 +501,5 @@ def test_a_worker_python_that_cannot_be_started_is_named(adapter: ModuleType, mo
 
 
 def test_only_pick_bucket_has_a_staged_potential(adapter: ModuleType) -> None:
-    # RETURN_RANGES holds pick bucket's range; a second staged task needs its own before it can be trained on.
+    # CRITIC_SUPPORTS holds pick bucket's support; a second staged task needs its own before it can be trained on.
     assert set(adapter.STAGED_POTENTIALS) == {"pick_bucket"}
