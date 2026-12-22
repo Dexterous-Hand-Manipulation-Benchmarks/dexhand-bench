@@ -1,0 +1,323 @@
+"""FastTD3 on DexJoCo: the critic targets of the real training loop, the wrapper and the run settings.
+
+The pool runs dexjoco_env's fake simulation in real worker processes, so no MuJoCo is needed.
+"""
+
+import json
+import os
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+import torch
+
+from fasttd3_flat import flat_imports, load_script
+
+fake_sim = pytest.importorskip("dexjoco_env.fake_sim", reason="needs the dexjoco_env package")
+pytest.importorskip("fast_td3.fast_td3_utils", reason="needs the fasttd3 extra")
+
+ENV_NAME = "dexjoco|fake|fake"
+NUM_ENVS = 2
+GAMMA = fake_sim.FAKE_GAMMA
+HORIZON = fake_sim.FAKE_HORIZON
+SUCCESS_STEP = 2
+NAN_STEP = 3
+# Two episodes to the horizon, so every step of an episode is in the buffer when the last update samples it.
+ITERATIONS = 2 * HORIZON + 1
+SUPPORT = (-5.0, 5.0)
+# The stubbed critic values a state at this much per episode step it shows: on an atom, and far inside the support.
+VALUE_PER_STEP = 0.5
+
+
+@pytest.fixture
+def flat(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # train.py sets env vars at import; undo them afterwards.
+    environ_before = dict(os.environ)
+    with flat_imports(monkeypatch):
+        yield
+    os.environ.clear()
+    os.environ.update(environ_before)
+
+
+@pytest.fixture
+def adapter(flat: None) -> ModuleType:
+    from environments import dexjoco_env
+
+    return dexjoco_env
+
+
+@pytest.fixture
+def make_args(flat: None) -> Callable[..., Any]:
+    from hyperparams import DexJoCoArgs
+
+    return lambda **overrides: DexJoCoArgs(
+        **{"env_name": ENV_NAME, "num_envs": NUM_ENVS, "worker_python": sys.executable, **overrides}
+    )
+
+
+def use_fake_simulation(monkeypatch: pytest.MonkeyPatch, adapter: ModuleType, **ends: Any) -> None:
+    monkeypatch.setattr(
+        adapter, "UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), **ends)
+    )
+
+
+@dataclass(frozen=True)
+class Targets:
+    """Per row of the last update's batch: the episode step it starts at, and the mean of its critic target."""
+
+    start_step: torch.Tensor
+    value: torch.Tensor
+    run_dir: Path
+
+    def of_rows_starting_at(self, step: int) -> list[float]:
+        rows = self.value[self.start_step == step]
+        assert len(rows) > 0, f"no row starting at episode step {step} was sampled"
+        return rows.tolist()
+
+
+@pytest.fixture
+def critic_targets(
+    adapter: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Callable[..., Targets]:
+    """Trains with train.main() on the fake simulation and returns the critic targets of the last update."""
+
+    def run(**ends: Any) -> Targets:
+        import fast_td3
+
+        train = load_script("train")
+        use_fake_simulation(monkeypatch, adapter, **ends)
+        monkeypatch.setattr(train, "UniversalLogger", None)
+        # The checkout state needs the simulator submodule, which CI does not check out.
+        monkeypatch.setattr(adapter, "checked_checkout_state", lambda *_: a_checkout_state())
+        batches: list[torch.Tensor] = []
+        targets: list[torch.Tensor] = []
+
+        class RecordingBuffer(train.SimpleReplayBuffer):
+            def sample(self, batch_size: int) -> Any:
+                batch = super().sample(batch_size)
+                batches.append(batch["observations"][:, fake_sim.STEP_ENTRY].clone())
+                return batch
+
+        real_forward = fast_td3.DistributionalQNetwork.forward
+        real_projection = fast_td3.Critic.projection
+
+        def value_of_the_step_shown(self: Any, obs: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
+            support = torch.linspace(self.v_min, self.v_max, self.num_atoms)
+            atom = (support - VALUE_PER_STEP * obs[:, fake_sim.STEP_ENTRY, None]).abs().argmin(dim=1)
+            point_mass = 1e4 * torch.nn.functional.one_hot(atom, self.num_atoms)
+            return 0.0 * real_forward(self, obs, actions) + point_mass
+
+        def recording_projection(self: Any, *args: Any) -> Any:
+            projected = real_projection(self, *args)
+            targets.append(self.get_value(projected[0]))
+            return projected
+
+        monkeypatch.setattr(train, "SimpleReplayBuffer", RecordingBuffer)
+        monkeypatch.setattr(fast_td3.DistributionalQNetwork, "forward", value_of_the_step_shown)
+        monkeypatch.setattr(fast_td3.Critic, "projection", recording_projection)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", [
+            "train.py", "--env_name", ENV_NAME, "--worker_python", sys.executable, "--num_envs", str(NUM_ENVS),
+            "--total_timesteps", str(ITERATIONS), "--learning_starts", str(ITERATIONS - 2), "--batch_size", "256",
+            "--v_min", str(SUPPORT[0]), "--v_max", str(SUPPORT[1]), "--save_interval", "0",
+            "--no_cuda", "--no_compile", "--no_use_wandb", "--no_obs_normalization",
+        ])  # fmt: skip
+        train.main()
+        (run_dir,) = tmp_path.glob("models/FastTD3/*/*")
+        return Targets(batches[-1], targets[-1], run_dir)
+
+    return run
+
+
+def a_checkout_state(uncommitted: tuple[str, ...] = ()) -> Any:
+    from dexjoco_env.version import CheckoutState
+
+    return CheckoutState("a" * 40, "b" * 40, "b" * 40, uncommitted, True)
+
+
+def bootstrapped(next_step: int) -> Any:
+    return pytest.approx(GAMMA * VALUE_PER_STEP * next_step, abs=1e-4)
+
+
+def assert_steps_bootstrap(targets: Targets, steps: range) -> None:
+    for step in steps:
+        assert all(value == bootstrapped(step + 1) for value in targets.of_rows_starting_at(step)), f"step {step}"
+
+
+def test_a_horizon_end_bootstraps_from_the_last_observation_of_its_episode(critic_targets: Any) -> None:
+    targets = critic_targets()
+    # The last step (HORIZON - 1) is the end: not 0 (terminal), and not the value of the next episode's first state.
+    assert_steps_bootstrap(targets, range(HORIZON))
+
+
+def test_a_success_end_is_terminal(critic_targets: Any) -> None:
+    targets = critic_targets(success_step=SUCCESS_STEP)
+    assert_steps_bootstrap(targets, range(SUCCESS_STEP - 1))
+    assert all(value == pytest.approx(1.0, abs=1e-4) for value in targets.of_rows_starting_at(SUCCESS_STEP - 1))
+
+
+def test_a_diverged_end_is_a_terminal_row_with_reward_zero(critic_targets: Any) -> None:
+    targets = critic_targets(nan_step=NAN_STEP)
+    assert_steps_bootstrap(targets, range(NAN_STEP - 1))
+    assert all(value == pytest.approx(0.0, abs=1e-4) for value in targets.of_rows_starting_at(NAN_STEP - 1))
+
+
+def test_the_run_saves_its_task_and_the_settings_that_follow_from_it(critic_targets: Any) -> None:
+    run_dir = critic_targets().run_dir
+    record = json.loads((run_dir / "dexjoco_run.json").read_text())
+    assert record["spec"]["horizon"] == HORIZON
+    assert record["reward"] == "success"
+    assert record["dexjoco_env"]["head"] == "a" * 40
+    assert torch.load(run_dir / "final.pt", weights_only=False)["args"]["gamma"] == GAMMA
+
+
+@pytest.mark.parametrize(
+    ("reward", "support"), [("success", (0.0, 1.0)), ("staged", (-5.0, 10.0))]
+)
+def test_gamma_and_support_follow_from_the_task_and_its_reward(
+    adapter: ModuleType, make_args: Any, reward: str, support: tuple[float, float]
+) -> None:
+    args = make_args(reward=reward)
+    adapter.apply_task_settings(args, fake_sim.fake_spec())
+    assert (args.gamma, args.v_min, args.v_max) == (GAMMA, *support)
+
+
+def test_the_staged_potential_stays_in_the_range_the_support_is_derived_from(adapter: ModuleType) -> None:
+    from dexjoco_env.staged_reward import bucket_potential
+
+    distance, rise, contact = torch.meshgrid(
+        torch.linspace(0.0, 2.0, 21), torch.linspace(-0.5, 1.0, 16), torch.tensor([0.0, 1.0]), indexing="ij"
+    )
+    potential = bucket_potential(
+        {"min_wrist_food_distance": distance, "max_food_rise_in_hand": rise, "hand_food_contact": contact}
+    )
+    lowest_return, _ = adapter.RETURN_RANGES["staged"]
+    assert potential.min() == 0.0
+    assert potential.max() == -lowest_return
+
+
+def test_run_length_and_buffer_follow_from_num_envs(make_args: Any) -> None:
+    args = make_args(num_envs=48)
+    assert (args.total_timesteps - 1) * 48 < 10_000_000 <= args.total_timesteps * 48
+    assert (args.learning_starts - 1) * 48 < 100_000 <= args.learning_starts * 48
+    assert args.buffer_size == args.total_timesteps
+    assert make_args(total_timesteps=7).buffer_size == 7
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"worker_python": ""}, "--worker_python is not set"),
+        ({"disable_bootstrap": True}, "--disable_bootstrap"),
+        ({"num_steps": 3}, "--num_steps is 3"),
+        ({"reward_normalization": True}, "--reward_normalization"),
+        ({"checkpoint_path": "final.pt"}, "resuming"),
+        ({"render_interval": 10}, "--render_interval is 10"),
+        ({"env_name": "dexjoco|inspire"}, "is not 'dexjoco|<hand>|<task>'"),
+        ({"gamma": 0.5}, "--gamma is 0.5"),
+        ({"v_max": 0.5}, "does not cover the returns"),
+        ({"reward": "staged"}, "no staged potential for the task 'fake'"),
+    ],
+)
+def test_settings_that_would_train_on_wrong_targets_are_refused(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch, override: dict[str, Any], message: str
+) -> None:
+    use_fake_simulation(monkeypatch, adapter)
+    with pytest.raises(ValueError, match=message.replace("|", r"\|")):
+        adapter.build_training_env(make_args(**override), "cpu")
+
+
+def test_the_staged_reward_is_the_potential_on_top_of_the_scaled_success(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(adapter, "STAGED_POTENTIALS", {"fake": lambda progress: progress[fake_sim.FOOD_RISE]})
+    use_fake_simulation(monkeypatch, adapter, success_step=SUCCESS_STEP)
+    env = adapter.build_training_env(make_args(reward="staged"), "cpu")
+    try:
+        env.reset()
+        rewards = [env.step(torch.zeros(NUM_ENVS, env.num_actions))[1][0].item() for _ in range(SUCCESS_STEP)]
+    finally:
+        env.close()
+    rise = fake_sim.FAKE_RISE_PER_STEP
+    assert rewards == pytest.approx([GAMMA * rise, adapter.SUCCESS_SCALE - rise])
+
+
+def test_episode_metrics_weight_every_ended_episode_equally_and_start_over(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Successes at step 3 to 6: a part of the episodes is cut by the horizon first, and they end in different steps.
+    use_fake_simulation(monkeypatch, adapter, success_step=3, success_step_spread=3)
+    env = adapter.build_training_env(make_args(num_envs=3), "cpu")
+    lengths: list[float] = []
+    successes = 0
+    try:
+        obs = env.reset()
+        for _ in range(30):
+            obs, rewards, dones, infos = env.step(torch.zeros(3, env.num_actions))
+            lengths += infos["observations"]["raw"]["obs"][dones, fake_sim.STEP_ENTRY].tolist()
+            successes += int(rewards.sum())
+        metrics = env.pop_episode_metrics()
+        after = env.pop_episode_metrics()
+    finally:
+        env.close()
+    assert 0 < successes < len(lengths)
+    assert metrics["train/episodes"] == len(lengths)
+    assert metrics["train/success"] == pytest.approx(successes / len(lengths))
+    assert metrics["train/ep_length"] == pytest.approx(sum(lengths) / len(lengths))
+    assert metrics["train/nan_rate"] == 0.0
+    assert f"env/{fake_sim.BUCKET_LIFT}" in metrics
+    assert after == {"train/episodes": 0}
+
+
+def test_diverged_episodes_are_counted_and_their_last_observation_is_reported(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_fake_simulation(monkeypatch, adapter, nan_step=NAN_STEP)
+    env = adapter.build_training_env(make_args(), "cpu")
+    try:
+        env.reset()
+        for _ in range(NAN_STEP - 1):
+            env.step(torch.zeros(NUM_ENVS, env.num_actions))
+        _, _, dones, infos = env.step(torch.zeros(NUM_ENVS, env.num_actions))
+        metrics = env.pop_episode_metrics()
+    finally:
+        env.close()
+    assert dones.all()
+    assert not infos["time_outs"].any()
+    assert metrics["train/nan_rate"] == 1.0
+    # The largest entry of the fake observation is its scene seed.
+    assert metrics["fast_td3/nan_end_max_abs_obs"] == infos["observations"]["raw"]["obs"].max()
+
+
+def test_a_non_finite_observation_stops_the_run(
+    adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_fake_simulation(monkeypatch, adapter)
+    env = adapter.build_training_env(make_args(), "cpu")
+    try:
+        env.reset()
+        step = env._vec_env.step
+
+        def broken_step(actions: torch.Tensor) -> Any:
+            obs, *rest = step(actions)
+            return (obs * float("inf"), *rest)
+
+        monkeypatch.setattr(env._vec_env, "step", broken_step)
+        with pytest.raises(ValueError, match="non-finite"):
+            env.step(torch.zeros(NUM_ENVS, env.num_actions))
+    finally:
+        env.close()
+
+
+def test_a_dirty_dexjoco_checkout_is_refused_unless_allowed(
+    adapter: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dirty = a_checkout_state(uncommitted=(" M src/dexjoco_env/pool.py",))
+    monkeypatch.setattr(adapter, "shared_checkout_state", lambda worker_python: dirty)
+    with pytest.raises(RuntimeError, match="uncommitted change:  M src/dexjoco_env/pool.py"):
+        adapter.checked_checkout_state(sys.executable, allow_dirty=False)
+    assert adapter.checked_checkout_state(sys.executable, allow_dirty=True) == dirty
