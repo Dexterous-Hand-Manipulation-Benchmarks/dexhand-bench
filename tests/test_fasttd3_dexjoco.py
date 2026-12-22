@@ -63,6 +63,8 @@ def use_fake_simulation(monkeypatch: pytest.MonkeyPatch, adapter: ModuleType, **
     monkeypatch.setattr(
         adapter, "UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(fake_sim.fake_spec(), **ends)
     )
+    # The checkout state needs the simulator submodule, which CI does not check out.
+    monkeypatch.setattr(adapter, "shared_checkout_state", lambda worker_python: a_checkout_state())
 
 
 def a_checkout_state(head: str = "a" * 40, uncommitted: tuple[str, ...] = ()) -> Any:
@@ -79,8 +81,6 @@ def train_run(adapter: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         train = load_script("train")
         use_fake_simulation(monkeypatch, adapter, **ends)
         monkeypatch.setattr(train, "UniversalLogger", None)
-        # The checkout state needs the simulator submodule, which CI does not check out.
-        monkeypatch.setattr(adapter, "shared_checkout_state", lambda worker_python: a_checkout_state())
         if buffer_class is not None:
             monkeypatch.setattr(train, "SimpleReplayBuffer", buffer_class)
         if wandb is not None:
@@ -208,7 +208,6 @@ def test_the_staged_potential_stays_in_the_range_the_support_is_derived_from(ada
 def test_run_length_and_buffer_follow_from_num_envs(make_args: Any) -> None:
     args = make_args(num_envs=48)
     assert (args.total_timesteps - 1) * 48 < 10_000_000 <= args.total_timesteps * 48
-    assert (args.learning_starts - 1) * 48 < 100_000 <= args.learning_starts * 48
     assert args.buffer_size == args.total_timesteps
     assert make_args(total_timesteps=7).buffer_size == 7
 
@@ -241,7 +240,7 @@ def test_the_staged_reward_is_the_potential_on_top_of_the_scaled_success(
 ) -> None:
     monkeypatch.setattr(adapter, "STAGED_POTENTIALS", {"fake": lambda progress: progress[fake_sim.FOOD_RISE]})
     use_fake_simulation(monkeypatch, adapter, success_step=SUCCESS_STEP)
-    env = adapter.build_training_env(make_args(reward="staged"), "cpu")
+    env, _ = adapter.build_training_env(make_args(reward="staged"), "cpu")
     try:
         env.reset()
         rewards = [env.step(torch.zeros(NUM_ENVS, env.num_actions))[1][0].item() for _ in range(SUCCESS_STEP)]
@@ -256,7 +255,7 @@ def test_episode_metrics_weight_every_ended_episode_equally_and_start_over(
 ) -> None:
     # Successes at step 3 to 6: a part of the episodes is cut by the horizon first, and they end in different steps.
     use_fake_simulation(monkeypatch, adapter, success_step=3, success_step_spread=3)
-    env = adapter.build_training_env(make_args(num_envs=3), "cpu")
+    env, _ = adapter.build_training_env(make_args(num_envs=3), "cpu")
     lengths: list[float] = []
     successes = 0
     try:
@@ -282,7 +281,7 @@ def test_diverged_episodes_are_counted_and_their_last_observation_is_reported(
     adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     use_fake_simulation(monkeypatch, adapter, nan_step=NAN_STEP)
-    env = adapter.build_training_env(make_args(), "cpu")
+    env, _ = adapter.build_training_env(make_args(), "cpu")
     try:
         env.reset()
         for _ in range(NAN_STEP - 1):
@@ -302,7 +301,7 @@ def test_a_non_finite_observation_stops_the_run(
     adapter: ModuleType, make_args: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     use_fake_simulation(monkeypatch, adapter)
-    env = adapter.build_training_env(make_args(), "cpu")
+    env, _ = adapter.build_training_env(make_args(), "cpu")
     try:
         env.reset()
         step = env._vec_env.step
@@ -328,8 +327,8 @@ def test_a_dirty_dexjoco_checkout_is_refused_unless_allowed(
     assert adapter.checked_checkout_state(sys.executable, allow_dirty=True) == dirty
 
 
-# Enough iterations for one log (every 100) and one evaluation; the scenes are told apart by their seeds.
-SHORT_RUN = ("--total_timesteps", "102", "--learning_starts", "5", "--batch_size", "8", "--eval_interval", "100")
+# Enough iterations for one log (every 100) and two evaluations; the scenes are told apart by their seeds.
+SHORT_RUN = ("--total_timesteps", "102", "--learning_starts", "5", "--batch_size", "8", "--eval_interval", "60")
 VALIDATION_SEEDS = (30, 31, 32)
 TEST_SEEDS = (10, 11, 12, 13, 14, 15)
 
@@ -369,7 +368,11 @@ def test_training_logs_its_episodes_and_its_validation_evaluation(train_run: Any
     assert wandb.settings["gamma"] == GAMMA
     assert (wandb.settings["v_min"], wandb.settings["v_max"]) == (0.0, 1.0)
     assert wandb.settings["samples_per_env_transition"] == 8 / NUM_ENVS
-    (logged,) = wandb.logged
+    assert wandb.settings["benchmark/gamma"] == GAMMA
+    evaluations = [data for data in wandb.logged if "eval/dexjoco_success" in data]
+    # Every 60 iterations, and after the last one: the end of the budget is on the curve.
+    assert [data["global/env_step"] for data in evaluations] == [60 * NUM_ENVS, 102 * NUM_ENVS]
+    logged = {name: value for data in wandb.logged for name, value in data.items()}
     # What the shared logger, which intercepts wandb.log in real runs, keeps of the logged keys.
     kept = wandb_logger.UniversalLogger.build_sanitized_payload(logged, explicit_step=None)
     assert kept["eval/dexjoco_success"] == pytest.approx(2 / 3)
@@ -390,10 +393,11 @@ class ScoredRun:
 
 
 @pytest.fixture
-def score(train_run: Any, scenes: None) -> Any:
+def score(train_run: Any, scenes: None, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Trains a short run; calling it returns eval_dexjoco.evaluate bound to its final.pt, changed as asked."""
     run_dir = train_run(*SHORT_RUN, "--eval_interval", "0", success_step=3, success_step_spread=3)
     eval_dexjoco = load_script("eval_dexjoco")
+    monkeypatch.setattr(eval_dexjoco, "DEXJOCO_ENV_STEPS", 102 * NUM_ENVS)
 
     def evaluate(name: str = "final.pt", **changed_in_checkpoint: Any) -> Callable[..., dict[str, Any]]:
         checkpoint = torch.load(run_dir / "final.pt", weights_only=False)
@@ -401,7 +405,7 @@ def score(train_run: Any, scenes: None) -> Any:
         checkpoint.update(changed_in_checkpoint)
         checkpoint["args"].update(args)
         torch.save(checkpoint, run_dir / name)
-        return lambda **options: json.loads(eval_dexjoco.evaluate(run_dir / name, "cpu", **options).read_text())
+        return lambda **options: json.loads(eval_dexjoco.evaluate(run_dir / name, "cpu", **options).file.read_text())
 
     return ScoredRun(eval_dexjoco, evaluate)
 
@@ -441,6 +445,32 @@ def test_a_score_that_is_not_the_protocols_is_refused_or_marked(
     assert reason in " ".join(result["not_reportable_because"])
 
 
+def test_a_run_shorter_than_the_budget_is_not_reportable(score: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(score.module, "DEXJOCO_ENV_STEPS", 102 * NUM_ENVS + 1)
+    with pytest.raises(RuntimeError, match="204 env steps, short of the budget of 205"):
+        score()()
+
+
 def test_a_checkpoint_of_another_run_is_refused(score: Any) -> None:
     with pytest.raises(ValueError, match="does not belong to this run directory"):
         score(args={"seed": 77})()
+
+
+@pytest.mark.parametrize(("num_envs", "learning_starts"), [(2, 50_000), (100_000, HORIZON)])
+def test_learning_waits_for_100k_env_steps_and_at_least_one_horizon(
+    adapter: ModuleType, make_args: Any, num_envs: int, learning_starts: int
+) -> None:
+    args = make_args(num_envs=num_envs)
+    adapter.apply_task_settings(args, fake_sim.fake_spec())
+    assert args.learning_starts == learning_starts
+
+
+def test_a_worker_python_that_cannot_be_started_is_named(adapter: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapter, "checkout_state", a_checkout_state)
+    with pytest.raises(RuntimeError, match="'/no/such/python' cannot be started.*--worker_python must be"):
+        adapter.shared_checkout_state("/no/such/python")
+
+
+def test_only_pick_bucket_has_a_staged_potential(adapter: ModuleType) -> None:
+    # RETURN_RANGES holds pick bucket's range; a second staged task needs its own before it can be trained on.
+    assert set(adapter.STAGED_POTENTIALS) == {"pick_bucket"}

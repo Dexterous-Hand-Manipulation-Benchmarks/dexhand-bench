@@ -8,8 +8,8 @@ DHB_EXTRA=fasttd3
 source "$(dirname "$0")/../common.sh"
 
 WORKER_PYTHON="$(uv run --project "${DHB_ROOT}" --exact --extra "${DHB_EXTRA}" dexhand-bench config dexjoco.worker_python)"
-if [ ! -x "$WORKER_PYTHON" ]; then
-    echo "[ERROR] dexjoco.worker_python is '${WORKER_PYTHON}', which is no executable: the env workers cannot start. Set" >&2
+if [[ "$WORKER_PYTHON" != /* || ! -x "$WORKER_PYTHON" ]]; then
+    echo "[ERROR] dexjoco.worker_python is '${WORKER_PYTHON}', which is no absolute path of an executable: the env workers cannot start. Set" >&2
     echo "        it in configs/local.yaml to the python of the environment where dexjoco_env has its sim extra." >&2
     exit 1
 fi
