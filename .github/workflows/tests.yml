@@ -10,6 +10,7 @@ env:
   FASTTD3_OWN_FILES: >-
     algorithms/FastTD3/fast_td3/eval_dexmachina.py
     algorithms/FastTD3/fast_td3/agent_builders.py
+    algorithms/FastTD3/fast_td3/saved_run.py
     algorithms/FastTD3/fast_td3/environments/dexmachina_env.py
     algorithms/FastTD3/fast_td3/environments/dexjoco_env.py
 

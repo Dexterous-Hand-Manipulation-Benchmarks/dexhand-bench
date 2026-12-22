@@ -13,7 +13,9 @@ from types import ModuleType
 import pytest
 
 FASTTD3_DIR = Path(__file__).parents[1] / "algorithms/FastTD3/fast_td3"
-FLAT_MODULES = ("fast_td3", "fast_td3_simbav2", "fast_td3_utils", "hyperparams", "environments", "agent_builders")
+FLAT_MODULES = (
+    "fast_td3", "fast_td3_simbav2", "fast_td3_utils", "hyperparams", "environments", "agent_builders", "saved_run",
+)
 
 
 @contextmanager
