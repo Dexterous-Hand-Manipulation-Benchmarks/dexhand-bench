@@ -118,6 +118,19 @@ def test_terminated_and_truncated_pass_through_unchanged() -> None:
     assert terminated == [False, True, False, True] and truncated == [False, False, True, False]
 
 
+class EnvWithoutProgress(ScriptedEnv):
+    def reset(
+        self, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[torch.Tensor, dict[str, Any]]:
+        return torch.zeros(1, 1), {}
+
+
+def test_an_env_without_progress_samples_is_refused_at_reset() -> None:
+    env = PotentialShaping(EnvWithoutProgress(["none"]), level, GAMMA, SUCCESS_SCALE)
+    with pytest.raises(KeyError, match=OBS_PROGRESS):
+        env.reset()
+
+
 def test_step_before_reset_is_refused() -> None:
     env = PotentialShaping(ScriptedEnv(["none"]), level, GAMMA, SUCCESS_SCALE)
     with pytest.raises(RuntimeError, match="reset"):
