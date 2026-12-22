@@ -38,6 +38,7 @@ flashsac = [
 ]
 fasttd3 = [
     "fast-td3",
+    "dexjoco-env",
     "torch==2.6.0",
     "torchrl==0.7.2",
     "tensordict==0.7.2",
