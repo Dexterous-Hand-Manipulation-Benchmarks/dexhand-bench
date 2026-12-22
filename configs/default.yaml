@@ -5,6 +5,9 @@ wandb:
   entity: null             # W&B team/user; null = your W&B default entity
   project: dexmachina_clean
 
+dexjoco:
+  worker_python: null      # python of the simulator's own environment (environments/dexjoco/README.md, Setup)
+
 slurm:
   # Passed to sbatch as command-line flags (they override #SBATCH lines).
   partition: null

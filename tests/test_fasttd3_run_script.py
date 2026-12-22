@@ -1,4 +1,5 @@
-"""scripts/fasttd3/train.sh and test_run.sh evaluate every checkpoint on the benchmark protocol, never best.pt.
+"""scripts/fasttd3/train.sh and test_run.sh evaluate every checkpoint on the benchmark protocol, never best.pt;
+train_dexjoco.sh scores only final.pt, on the test scenes.
 
 The real script runs against a temporary copy of the layout it needs, with a fake ``uv`` first on PATH: the fake
 "training" writes the checkpoints train.py would write, and the fake "evaluation" records its arguments.
@@ -7,9 +8,12 @@ The real script runs against a temporary copy of the layout it needs, with a fak
 import math
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from fasttd3_flat import flat_imports
 
 REPO_ROOT = Path(__file__).parents[1]
 SEEDS = 3
@@ -27,6 +31,8 @@ shift 6
 case "$*" in
     "dexhand-bench env")
         echo "export WANDB_PROJECT=fake-project" ;;
+    "dexhand-bench config dexjoco.worker_python")
+        echo "$FAKE_WORKER_PYTHON" ;;
     "python fast_td3/train.py "*)
         exp_name=$(echo "$*" | sed -E 's/.*--exp_name ([^ ]+).*/\1/')
         echo "train $*" >> "$FAKE_LOG"
@@ -34,7 +40,8 @@ case "$*" in
         mkdir -p "$ckpt_dir"
         touch "$ckpt_dir/$FAKE_STEP_CHECKPOINT" "$ckpt_dir/best.pt"
         [ -n "$FAKE_NO_FINAL" ] || touch "$ckpt_dir/final.pt" ;;
-    "python fast_td3/eval_dexmachina.py "*)
+    "python fast_td3/eval_dexmachina.py "*|"python fast_td3/eval_dexjoco.py "*)
+        echo "$2" >> "$FAKE_LOG.evaluators"
         shift 2
         [ -f "$2" ] || { echo "fake eval: no checkpoint $2" >&2; exit 1; }
         echo "eval $*" >> "$FAKE_LOG"
@@ -47,7 +54,8 @@ esac
 
 
 def run_train_script(
-    tmp_path: Path, *, write_final: bool = True, eval_fails: bool = False, script: str = "train.sh"
+    tmp_path: Path, *, write_final: bool = True, eval_fails: bool = False, script: str = "train.sh",
+    worker_python: str = sys.executable,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     root = tmp_path / "repo"
     (root / "scripts/fasttd3").mkdir(parents=True)
@@ -70,6 +78,7 @@ def run_train_script(
         "FAKE_ROOT": str(root),
         "FAKE_LOG": str(log),
         "FAKE_STEP_CHECKPOINT": STEP_CHECKPOINT,
+        "FAKE_WORKER_PYTHON": worker_python,
     }
     if not write_final:
         env["FAKE_NO_FINAL"] = "1"
@@ -150,3 +159,55 @@ def test_a_missing_final_checkpoint_stops_the_script(tmp_path):
     assert result.returncode != 0
     assert len(evaluations_per_run(calls)) == 1
     assert "final.pt is missing" in result.stderr
+
+
+DEXJOCO_SCRIPT = "train_dexjoco.sh"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_each_dexjoco_run_scores_only_its_final_checkpoint_on_the_test_scenes(tmp_path):
+    result, calls = run_train_script(tmp_path, script=DEXJOCO_SCRIPT)
+    assert result.returncode == 0, result.stderr
+    runs = evaluations_per_run(calls)
+    assert len(runs) == SEEDS
+    assert all(evaluated_checkpoints(evaluations) == ["final.pt"] for evaluations in runs)
+    evaluators = (tmp_path / "calls.log.evaluators").read_text().split()
+    assert set(evaluators) == {"fast_td3/eval_dexjoco.py"}
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_the_dexjoco_runs_differ_in_the_seed_and_keep_the_default_budget_and_replay(tmp_path, monkeypatch):
+    pytest.importorskip("fast_td3.fast_td3_utils", reason="needs the fasttd3 extra")
+    result, calls = run_train_script(tmp_path, script=DEXJOCO_SCRIPT)
+    assert result.returncode == 0, result.stderr
+    with flat_imports(monkeypatch):
+        import tyro
+        from hyperparams import DexJoCoArgs
+
+        runs = [tyro.cli(DexJoCoArgs, args=call.split()[3:]) for call in calls if call.startswith("train ")]
+        defaults = DexJoCoArgs()
+    assert len({run.seed for run in runs}) == SEEDS
+    for run in runs:
+        assert (run.env_name, run.worker_python) == ("dexjoco|inspire|pick_bucket", sys.executable)
+        for name in ("num_envs", "total_timesteps", "learning_starts", "buffer_size", "num_updates", "batch_size"):
+            assert getattr(run, name) == getattr(defaults, name), name
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_a_missing_simulator_python_stops_the_dexjoco_script_before_training(tmp_path):
+    result, calls = run_train_script(tmp_path, script=DEXJOCO_SCRIPT, worker_python="")
+    assert result.returncode != 0
+    assert calls == []
+    assert "dexjoco.worker_python" in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [({"write_final": False}, "final.pt' is missing"), ({"eval_fails": True}, "failed. To score")],
+)
+def test_an_unfinished_or_unscored_dexjoco_run_stops_the_script(tmp_path, failure, message):
+    result, calls = run_train_script(tmp_path, script=DEXJOCO_SCRIPT, **failure)
+    assert result.returncode != 0
+    assert sum(call.startswith("train ") for call in calls) == 1
+    assert message in result.stderr

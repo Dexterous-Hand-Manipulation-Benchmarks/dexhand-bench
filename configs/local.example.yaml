@@ -5,6 +5,9 @@ wandb:
   entity: my-wandb-team
   project: dexmachina_clean
 
+dexjoco:
+  worker_python: /path/to/dexjoco/.venv/bin/python
+
 slurm:
   partition: gpu_a100
   account: null
