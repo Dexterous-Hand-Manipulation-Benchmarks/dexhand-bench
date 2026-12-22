@@ -13,6 +13,8 @@ env:
     algorithms/FastTD3/fast_td3/saved_run.py
     algorithms/FastTD3/fast_td3/environments/dexmachina_env.py
     algorithms/FastTD3/fast_td3/environments/dexjoco_env.py
+    algorithms/FastTD3/fast_td3/environments/dexjoco_evaluation.py
+    algorithms/FastTD3/fast_td3/eval_dexjoco.py
 
 jobs:
   unit:

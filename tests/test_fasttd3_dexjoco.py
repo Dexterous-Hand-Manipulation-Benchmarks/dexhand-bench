@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -65,13 +65,44 @@ def use_fake_simulation(monkeypatch: pytest.MonkeyPatch, adapter: ModuleType, **
     )
 
 
+def a_checkout_state(head: str = "a" * 40, uncommitted: tuple[str, ...] = ()) -> Any:
+    from dexjoco_env.version import CheckoutState
+
+    return CheckoutState(head, "b" * 40, "b" * 40, uncommitted, True)
+
+
+@pytest.fixture
+def train_run(adapter: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., Path]:
+    """Runs train.main() on the fake simulation; returns the run's checkpoint directory."""
+
+    def run(*extra_args: str, buffer_class: Any = None, wandb: Any = None, **ends: Any) -> Path:
+        train = load_script("train")
+        use_fake_simulation(monkeypatch, adapter, **ends)
+        monkeypatch.setattr(train, "UniversalLogger", None)
+        # The checkout state needs the simulator submodule, which CI does not check out.
+        monkeypatch.setattr(adapter, "shared_checkout_state", lambda worker_python: a_checkout_state())
+        if buffer_class is not None:
+            monkeypatch.setattr(train, "SimpleReplayBuffer", buffer_class)
+        if wandb is not None:
+            monkeypatch.setattr(train, "wandb", wandb)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", [
+            "train.py", "--env_name", ENV_NAME, "--worker_python", sys.executable, "--num_envs", str(NUM_ENVS),
+            "--save_interval", "0", "--no_cuda", "--no_compile", *(() if wandb else ("--no_use_wandb",)), *extra_args,
+        ])  # fmt: skip
+        train.main()
+        (run_dir,) = tmp_path.glob("models/FastTD3/*/*")
+        return run_dir
+
+    return run
+
+
 @dataclass(frozen=True)
 class Targets:
     """Per row of the last update's batch: the episode step it starts at, and the mean of its critic target."""
 
     start_step: torch.Tensor
     value: torch.Tensor
-    run_dir: Path
 
     def of_rows_starting_at(self, step: int) -> list[float]:
         rows = self.value[self.start_step == step]
@@ -80,26 +111,20 @@ class Targets:
 
 
 @pytest.fixture
-def critic_targets(
-    adapter: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> Callable[..., Targets]:
-    """Trains with train.main() on the fake simulation and returns the critic targets of the last update."""
+def critic_targets(train_run: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> Callable[..., Targets]:
+    """The critic targets of the last update of a training run, with a critic whose values the test knows."""
 
     def run(**ends: Any) -> Targets:
         import fast_td3
+        from fast_td3_utils import SimpleReplayBuffer
 
-        train = load_script("train")
-        use_fake_simulation(monkeypatch, adapter, **ends)
-        monkeypatch.setattr(train, "UniversalLogger", None)
-        # The checkout state needs the simulator submodule, which CI does not check out.
-        monkeypatch.setattr(adapter, "checked_checkout_state", lambda *_: a_checkout_state())
-        batches: list[torch.Tensor] = []
+        start_steps: list[torch.Tensor] = []
         targets: list[torch.Tensor] = []
 
-        class RecordingBuffer(train.SimpleReplayBuffer):
+        class RecordingBuffer(SimpleReplayBuffer):
             def sample(self, batch_size: int) -> Any:
                 batch = super().sample(batch_size)
-                batches.append(batch["observations"][:, fake_sim.STEP_ENTRY].clone())
+                start_steps.append(batch["observations"][:, fake_sim.STEP_ENTRY].clone())
                 return batch
 
         real_forward = fast_td3.DistributionalQNetwork.forward
@@ -116,27 +141,16 @@ def critic_targets(
             targets.append(self.get_value(projected[0]))
             return projected
 
-        monkeypatch.setattr(train, "SimpleReplayBuffer", RecordingBuffer)
         monkeypatch.setattr(fast_td3.DistributionalQNetwork, "forward", value_of_the_step_shown)
         monkeypatch.setattr(fast_td3.Critic, "projection", recording_projection)
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(sys, "argv", [
-            "train.py", "--env_name", ENV_NAME, "--worker_python", sys.executable, "--num_envs", str(NUM_ENVS),
+        train_run(
             "--total_timesteps", str(ITERATIONS), "--learning_starts", str(ITERATIONS - 2), "--batch_size", "256",
-            "--v_min", str(SUPPORT[0]), "--v_max", str(SUPPORT[1]), "--save_interval", "0",
-            "--no_cuda", "--no_compile", "--no_use_wandb", "--no_obs_normalization",
-        ])  # fmt: skip
-        train.main()
-        (run_dir,) = tmp_path.glob("models/FastTD3/*/*")
-        return Targets(batches[-1], targets[-1], run_dir)
+            "--v_min", str(SUPPORT[0]), "--v_max", str(SUPPORT[1]), "--eval_interval", "0", "--no_obs_normalization",
+            buffer_class=RecordingBuffer, **ends,
+        )  # fmt: skip
+        return Targets(start_steps[-1], targets[-1])
 
     return run
-
-
-def a_checkout_state(uncommitted: tuple[str, ...] = ()) -> Any:
-    from dexjoco_env.version import CheckoutState
-
-    return CheckoutState("a" * 40, "b" * 40, "b" * 40, uncommitted, True)
 
 
 def bootstrapped(next_step: int) -> Any:
@@ -164,15 +178,6 @@ def test_a_diverged_end_is_a_terminal_row_with_reward_zero(critic_targets: Any) 
     targets = critic_targets(nan_step=NAN_STEP)
     assert_steps_bootstrap(targets, range(NAN_STEP - 1))
     assert all(value == pytest.approx(0.0, abs=1e-4) for value in targets.of_rows_starting_at(NAN_STEP - 1))
-
-
-def test_the_run_saves_its_task_and_the_settings_that_follow_from_it(critic_targets: Any) -> None:
-    run_dir = critic_targets().run_dir
-    record = json.loads((run_dir / "dexjoco_run.json").read_text())
-    assert record["spec"]["horizon"] == HORIZON
-    assert record["reward"] == "success"
-    assert record["dexjoco_env"]["head"] == "a" * 40
-    assert torch.load(run_dir / "final.pt", weights_only=False)["args"]["gamma"] == GAMMA
 
 
 @pytest.mark.parametrize(
@@ -321,3 +326,121 @@ def test_a_dirty_dexjoco_checkout_is_refused_unless_allowed(
     with pytest.raises(RuntimeError, match="uncommitted change:  M src/dexjoco_env/pool.py"):
         adapter.checked_checkout_state(sys.executable, allow_dirty=False)
     assert adapter.checked_checkout_state(sys.executable, allow_dirty=True) == dirty
+
+
+# Enough iterations for one log (every 100) and one evaluation; the scenes are told apart by their seeds.
+SHORT_RUN = ("--total_timesteps", "102", "--learning_starts", "5", "--batch_size", "8", "--eval_interval", "100")
+VALIDATION_SEEDS = (30, 31, 32)
+TEST_SEEDS = (10, 11, 12, 13, 14, 15)
+
+
+class WandbStandIn:
+    """What train.py uses of the wandb module."""
+
+    def __init__(self) -> None:
+        self.run = SimpleNamespace(id="run-id", project="a-project", entity=None, offline=False, disabled=False)
+        self.settings: dict[str, Any] = {}
+        self.config = SimpleNamespace(update=lambda values, allow_val_change: self.settings.update(values))
+        self.logged: list[dict[str, Any]] = []
+
+    def init(self, **_: Any) -> None: ...
+
+    def log(self, data: dict[str, Any], step: int) -> None:
+        self.logged.append(data)
+
+
+@pytest.fixture
+def scenes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand-ins for the protocol's scenes, which dexjoco_env reads from the simulator submodule."""
+    from dexjoco_env import eval_protocol
+
+    def of(seeds: tuple[int, ...]) -> tuple[Any, ...]:
+        return tuple(eval_protocol.EvalScene(seed, seed) for seed in seeds)
+
+    monkeypatch.setattr(eval_protocol, "validation_scenes", lambda task, count: of(VALIDATION_SEEDS))
+    monkeypatch.setattr(eval_protocol, "eval_scenes", lambda task: of(TEST_SEEDS))
+
+
+def test_training_logs_its_episodes_and_its_validation_evaluation(train_run: Any, scenes: None) -> None:
+    wandb_logger = pytest.importorskip("dexhand_bench.wandb_logger")
+    wandb = WandbStandIn()
+    # Success at step 3 + seed % 4: the scenes 30 (step 5) and 32 (step 3) succeed within the horizon, 31 (step 6) not.
+    train_run(*SHORT_RUN, wandb=wandb, success_step=3, success_step_spread=3)
+    assert wandb.settings["gamma"] == GAMMA
+    assert (wandb.settings["v_min"], wandb.settings["v_max"]) == (0.0, 1.0)
+    assert wandb.settings["samples_per_env_transition"] == 8 / NUM_ENVS
+    (logged,) = wandb.logged
+    # What the shared logger, which intercepts wandb.log in real runs, keeps of the logged keys.
+    kept = wandb_logger.UniversalLogger.build_sanitized_payload(logged, explicit_step=None)
+    assert kept["eval/dexjoco_success"] == pytest.approx(2 / 3)
+    assert kept["eval/ep_length"] == pytest.approx((5 + HORIZON + 3) / 3)
+    assert 0 < kept["train/success"] < 1
+    assert kept["train/episodes"] > 0
+    assert kept["fast_td3/obs_std_max"] >= kept["fast_td3/obs_std_min"]
+    assert f"env/{fake_sim.BUCKET_LIFT}" in kept
+
+
+@dataclass(frozen=True)
+class ScoredRun:
+    module: ModuleType
+    bind: Callable[..., Callable[..., dict[str, Any]]]
+
+    def __call__(self, **changes: Any) -> Callable[..., dict[str, Any]]:
+        return self.bind(**changes)
+
+
+@pytest.fixture
+def score(train_run: Any, scenes: None) -> Any:
+    """Trains a short run; calling it returns eval_dexjoco.evaluate bound to its final.pt, changed as asked."""
+    run_dir = train_run(*SHORT_RUN, "--eval_interval", "0", success_step=3, success_step_spread=3)
+    eval_dexjoco = load_script("eval_dexjoco")
+
+    def evaluate(name: str = "final.pt", **changed_in_checkpoint: Any) -> Callable[..., dict[str, Any]]:
+        checkpoint = torch.load(run_dir / "final.pt", weights_only=False)
+        args = changed_in_checkpoint.pop("args", {})
+        checkpoint.update(changed_in_checkpoint)
+        checkpoint["args"].update(args)
+        torch.save(checkpoint, run_dir / name)
+        return lambda **options: json.loads(eval_dexjoco.evaluate(run_dir / name, "cpu", **options).read_text())
+
+    return ScoredRun(eval_dexjoco, evaluate)
+
+
+def test_the_final_checkpoint_is_scored_once_on_the_test_scenes(score: Any) -> None:
+    evaluate = score()
+    result = evaluate()
+    assert result["reportable"]
+    assert [episode["scene"]["scene_seed"] for episode in result["episodes"]] == list(TEST_SEEDS)
+    expected = [3 + seed % 4 <= HORIZON for seed in TEST_SEEDS]
+    assert [episode["success"] for episode in result["episodes"]] == expected
+    assert result["metrics"]["eval/dexjoco_success_final"] == pytest.approx(sum(expected) / len(expected))
+    assert result["metrics"]["eval/env_step_final"] == 102 * NUM_ENVS
+    with pytest.raises(FileExistsError, match="was evaluated at this dexjoco_env commit"):
+        evaluate()
+
+
+@pytest.mark.parametrize(
+    ("changes", "now", "reason"),
+    [
+        ({"name": "step50.pt"}, {}, "the checkpoint is step50.pt"),
+        ({"global_step": 50}, {}, "after 50 of the run's 102 iterations"),
+        ({"args": {"cuda": True}}, {}, "trained with cuda=True"),
+        ({}, {"head": "c" * 40}, "head is cccccccccccc now but was aaaaaaaaaaaa"),
+        ({}, {"uncommitted": (" M x.py",)}, "dexjoco_env now: uncommitted change"),
+    ],
+)
+def test_a_score_that_is_not_the_protocols_is_refused_or_marked(
+    score: Any, monkeypatch: pytest.MonkeyPatch, changes: Any, now: Any, reason: str
+) -> None:
+    evaluate = score(**changes)
+    monkeypatch.setattr(score.module, "shared_checkout_state", lambda worker_python: a_checkout_state(**now))
+    with pytest.raises(RuntimeError, match=reason):
+        evaluate()
+    result = evaluate(diagnostic=True)
+    assert not result["reportable"]
+    assert reason in " ".join(result["not_reportable_because"])
+
+
+def test_a_checkpoint_of_another_run_is_refused(score: Any) -> None:
+    with pytest.raises(ValueError, match="does not belong to this run directory"):
+        score(args={"seed": 77})()
