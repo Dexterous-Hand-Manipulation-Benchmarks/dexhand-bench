@@ -1,4 +1,5 @@
-"""REPPO trains exactly the iterations its step budget asks for, on a pure-JAX fake env (no simulator)."""
+"""REPPO trains exactly the iterations its step budget asks for, and trains the same with and without evaluation during
+training, on a pure-JAX fake env (no simulator)."""
 
 from typing import cast
 
@@ -8,6 +9,7 @@ import pytest
 reppo = pytest.importorskip("src.jaxrl.reppo", reason="needs the reppo extra", exc_type=ModuleNotFoundError)
 import jax  # noqa: E402  (after the skip: needs the reppo extra)
 import jax.numpy as jnp  # noqa: E402
+import numpy as np  # noqa: E402
 from flax import struct  # noqa: E402
 
 # gymnax is installed only with the reppo extra; the type check runs with flashsac.
@@ -51,20 +53,53 @@ class FakeEnv:
         return obs, obs, FakeState(t=t, info=self._info(t)), jnp.ones(NUM_ENVS), done, {}
 
 
-def _train(num_train_steps, num_eval):
+class RecordingEnv(FakeEnv):
+    """Reports every reset and step to the host, like the simulator behind REPPO's DexMachina wrapper, which has one
+    state for all callers. Observations and rewards depend on the action, so other random draws give other weights."""
+
+    def __init__(self):
+        self.calls = []
+
+    def _record(self, call):
+        def on_host():
+            self.calls.append(call)
+            return np.float32(0.0)
+
+        # Not jax.debug.callback: JAX may drop or repeat that one.
+        return jax.experimental.io_callback(on_host, jax.ShapeDtypeStruct((), jnp.float32))
+
+    def reset(self, key, params=None):
+        obs, critic_obs, state = super().reset(key, params)
+        return obs + self._record("reset"), critic_obs, state
+
+    def step(self, key, state, action, params=None):
+        obs, _, state, reward, done, info = super().step(key, state, action, params)
+        obs = obs + action.mean(axis=-1, keepdims=True) + self._record("step")
+        return obs, obs, state, reward + action[:, 0], done, info
+
+
+def _run(num_train_steps, num_eval, env, **train_fn_options):
+    """The final train state, the metrics, and the iterations after which log_callback (W&B, checkpoints) ran."""
     cfg = reppo.ReppoConfig(
         lr=3e-4, gamma=0.99, total_time_steps=num_train_steps * NUM_ENVS * NUM_STEPS, num_steps=NUM_STEPS,
         lmbda=0.95, lmbda_min=0.5, num_mini_batches=2, num_envs=NUM_ENVS, num_epochs=1, max_grad_norm=0.5,
         normalize_env=True, polyak=1.0, exploration_noise_min=1.0, exploration_noise_max=1.0,
         exploration_base_envs=0, ent_start=0.01, ent_target_mult=0.5, kl_start=0.01, num_eval=num_eval,
-        max_episode_steps=EPISODE_LENGTH, critic_hidden_dim=16, actor_hidden_dim=16, num_bins=11, vmin=0, vmax=50,
+        max_episode_steps=EPISODE_LENGTH, critic_hidden_dim=16, actor_hidden_dim=16, hl_gauss=True, num_bins=11,
+        vmin=0, vmax=50,
     )  # fmt: skip
-    evaluated_after = []
+    logged_after = []
     train_fn = reppo.make_train_fn(
-        cfg, FakeEnv(), log_callback=lambda state, metrics: evaluated_after.append(int(state.iteration[0]))
+        cfg, env, log_callback=lambda state, metrics: logged_after.append(int(state.iteration[0])), **train_fn_options
     )
     state, metrics = jax.jit(train_fn, static_argnums=(1,))(jax.random.PRNGKey(0), cfg)
-    jax.block_until_ready(metrics)
+    jax.block_until_ready((state, metrics))
+    jax.effects_barrier()  # log_callback has run for every chunk
+    return state, metrics, logged_after
+
+
+def _train(num_train_steps, num_eval):
+    state, metrics, evaluated_after = _run(num_train_steps, num_eval, FakeEnv())
     # Every metric has one row per eval chunk, so the first one gives the number of chunks.
     chunks = jax.tree.leaves(metrics)[0].shape[0]
     # time_step is the env-step count logged with the last chunk: the W&B x-axis and the checkpoint name.
@@ -88,3 +123,37 @@ def test_a_budget_that_is_a_multiple_of_the_eval_interval_keeps_whole_chunks():
 def test_a_budget_with_fewer_iterations_than_evaluations_is_refused():
     with pytest.raises(ValueError, match="fewer than num_eval=2 evaluations"):
         _train(num_train_steps=1, num_eval=2)
+
+
+def _assert_bit_equal(actual, expected, what):
+    # By path, not by tree structure: that one holds the optimiser's functions, which differ between two train_fns.
+    actual_leaves, expected_leaves = (
+        {jax.tree_util.keystr(path): np.asarray(leaf) for path, leaf in jax.tree_util.tree_leaves_with_path(tree)}
+        for tree in (actual, expected)
+    )
+    assert actual_leaves.keys() == expected_leaves.keys(), f"{what}: other entries"
+    for path, value in actual_leaves.items():
+        wanted = expected_leaves[path]
+        assert (value.dtype, value.shape) == (wanted.dtype, wanted.shape), f"{what}{path}"
+        assert value.tobytes() == wanted.tobytes(), f"{what}{path} differs"
+
+
+def test_training_without_evaluation_only_drops_the_evaluation():
+    # 5 iterations with num_eval 2: also covers the shorter last chunk, which is a separate call in the trainer.
+    # The evaluation runs on the training env. Its state is a JAX value here, so that leaves the rollouts alone.
+    evaluated_env, env = RecordingEnv(), RecordingEnv()
+    expected_state, expected_metrics, expected_logged_after = _run(5, 2, evaluated_env)
+    state, metrics, logged_after = _run(5, 2, env, evaluate=False)
+
+    rollouts = ["reset"] + ["step"] * 5 * NUM_STEPS
+    evaluations = 3 * (["reset"] + ["step"] * EPISODE_LENGTH)
+    assert sorted(evaluated_env.calls) == sorted(rollouts + evaluations), "the reference run evaluates each of 3 chunks"
+    assert env.calls == rollouts, "evaluate=False: the env is reset once at init and stepped only by the rollouts"
+
+    assert [key for key in metrics if key.startswith("eval/")] == [], "evaluate=False: no eval/* metrics"
+    trained = {key: value for key, value in expected_metrics.items() if not key.startswith("eval/")}
+    assert "train/episode_return" in trained and len(trained) < len(expected_metrics)
+    _assert_bit_equal(metrics, trained, "metrics")
+    # Weights and optimiser states of actor and critic, observation statistics, env state, last observations, counters.
+    _assert_bit_equal(state, expected_state, "state")
+    assert logged_after == expected_logged_after == [2, 4, 5], "logging and checkpoints keep their iterations"

@@ -85,7 +85,7 @@ Log in to W&B once with `uv run wandb login`.
 | `scripts/flashsac/render_last.sh` | Re-render the latest FlashSAC run |
 | `scripts/flashsac/pre_run_test.py` | Short smoke run for every hand/clip before a long sweep |
 | `scripts/fasttd3/train.sh`, `scripts/fasttd3/test_run.sh` | FastTD3 sweep / smoke test |
-| `scripts/reppo/run_and_eval.sh` | REPPO sweep with evaluation, videos and ADD |
+| `scripts/reppo/train.sh` | One REPPO run (`HAND`, `CLIP`, `SEED`; Hydra overrides pass through), then the shared evaluation of its checkpoints |
 | `scripts/dexhand_ppo/train.sh` | One dexhand-ppo run (`PRESET`, `HAND`, `CLIP`, `SEED`; Hydra overrides pass through), then the shared evaluation of its final checkpoint |
 | `scripts/slurm/submit.sh <reppo\|ppo\|dexhand-ppo>` | Submit a cluster job with the `slurm` settings from `configs/` |
 | `scripts/analysis/get_training_data.py` | Export training curves from W&B to CSV (`--group all` for every method) |
@@ -162,8 +162,6 @@ because fixing them changes results:
 - **dexmachina flags every reset as both terminated and timed out**: time-outs,
   early resets and diverged (NaN) envs alike. The methods interpret these flags
   differently, so episode ends are terminal for some methods and bootstrapped for others.
-- **REPPO's `debug_render.py` defaults to the old W&B team**, so
-  `scripts/reppo/run_and_eval.sh` always passes an entity explicitly.
 
 ## License
 
