@@ -58,6 +58,7 @@ fasttd3 = [
 ]
 reppo = [
     "reppo",
+    "dexjoco-env",
 ]
 # Our own PPO (algorithms/dexhand-ppo), replacing the rl_games baseline below.
 dexhand-ppo = [
