@@ -171,9 +171,9 @@ def fake_pools(monkeypatch):
     """build_pool on the fake simulation; yields the pools built and closes them whatever the test's outcome."""
     pools = []
 
-    def fake_pool(dexjoco_cfg, num_envs, run_seed, device):
+    def fake_pool(dexjoco_cfg, num_envs, run_seed, device, record_poses=False):
         pools.append(DexJocoVecEnv(fake_sim.FakeFactory(SPEC, success_step=SUCCESS_STEP, success_step_spread=4),
-                                   sys.executable, num_envs, run_seed, str(device)))
+                                   sys.executable, num_envs, run_seed, str(device), record_poses=record_poses))
         return pools[-1]
 
     monkeypatch.setattr(dexjoco, "build_pool", fake_pool)
@@ -198,7 +198,7 @@ def fake_dexjoco_run(fake_pools, monkeypatch, tmp_path):
     return run
 
 
-def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexjoco_run, monkeypatch):
+def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexjoco_run, fake_pools, monkeypatch):
     calls = []
 
     def spy_step_targets(rewards, terminated, truncated, info, value_of, gamma, reward_scale, bootstrap_truncation):
@@ -247,6 +247,11 @@ def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexj
     assert "train/episode_success" in lines[-1] and "eval/success" in lines[-1]
     assert sorted(p.name for p in (run_dir / dexjoco.EVAL_DIRNAME).iterdir()) == [
         "evaluation_step_16.json", "evaluation_step_32.json", "evaluation_step_48.json"]
+    assert list(run_dir.rglob("*.npz")) == [], "only the test-scene evaluation saves poses"
+    assert len(fake_pools) >= 2   # training and evaluation
+    for pool in fake_pools:
+        with pytest.raises(RuntimeError, match="record_poses"):
+            _ = pool.poses
 
 
 def test_a_gamma_that_differs_from_the_tasks_stops_the_run(fake_dexjoco_run):

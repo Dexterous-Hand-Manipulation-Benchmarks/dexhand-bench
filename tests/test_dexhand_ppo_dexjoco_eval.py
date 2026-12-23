@@ -10,7 +10,7 @@ import math
 import random
 import shutil
 import sys
-from dataclasses import replace
+from dataclasses import fields, replace
 from enum import Enum
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from dexhand_ppo.normalizers import observation_normalizer  # noqa: E402
 from dexjoco_env import evaluation as dexjoco_evaluation  # noqa: E402
 from dexjoco_env.eval_protocol import EvalScene  # noqa: E402
 from dexjoco_env.pool import DexJocoVecEnv  # noqa: E402
+from dexjoco_env.pose_file import load_poses  # noqa: E402
 from dexjoco_env.spec import ObsBlock, SeedPolicy  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
 from hydra.core.global_hydra import GlobalHydra  # noqa: E402
@@ -83,9 +84,9 @@ def trained_run(tmp_path_factory):
     """A run dir written by train() on the fake simulation (as in test_dexhand_ppo_dexjoco.py)."""
     run_dir = tmp_path_factory.mktemp("trained") / "run"
 
-    def fake_pool(dexjoco_cfg, num_envs, run_seed, device):
+    def fake_pool(dexjoco_cfg, num_envs, run_seed, device, record_poses=False):
         factory = fake_sim.FakeFactory(SPEC, success_step=TRAINING_SUCCESS_STEP, success_step_spread=SUCCESS_SPREAD)
-        return DexJocoVecEnv(factory, sys.executable, num_envs, run_seed, str(device))
+        return DexJocoVecEnv(factory, sys.executable, num_envs, run_seed, str(device), record_poses=record_poses)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(dexjoco, "build_pool", fake_pool)
@@ -128,17 +129,18 @@ class EvalFakes:
         self.edit_spec = None         # applied to the built pool's spec, for specs the worker cannot carry
         self.build_error = None       # raised instead of building the pool
         self.evaluate_error = None    # raised by the episode loop
-        self._real_evaluate = dexjoco_evaluation.evaluate
         monkeypatch.setattr(dexjoco, "build_pool", self.build_pool)
         monkeypatch.setattr(dexjoco, "dexjoco_checkout", self.dexjoco_checkout)
         monkeypatch.setattr("dexjoco_env.eval_protocol.eval_scenes", lambda task: self.scenes)
         monkeypatch.setattr("dexjoco_env.eval_protocol.validation_scenes", _validation_scenes)
-        monkeypatch.setattr(dexjoco_evaluation, "evaluate", self.evaluate)
+        # both loops, so that an evaluation through either one is seen
+        for name in ("evaluate", "evaluate_with_poses"):
+            monkeypatch.setattr(dexjoco_evaluation, name, self.spied(getattr(dexjoco_evaluation, name)))
 
-    def build_pool(self, dexjoco_cfg, num_envs, run_seed, device):
+    def build_pool(self, dexjoco_cfg, num_envs, run_seed, device, record_poses=False):
         if self.build_error is not None:
             raise self.build_error
-        pool = DexJocoVecEnv(self.factory, sys.executable, num_envs, run_seed, str(device))
+        pool = DexJocoVecEnv(self.factory, sys.executable, num_envs, run_seed, str(device), record_poses=record_poses)
         self.pools.append((pool, dexjoco_cfg.worker_python, num_envs, run_seed, device))
         if self.edit_spec is not None:
             pool.spec = self.edit_spec(pool.spec)
@@ -148,17 +150,20 @@ class EvalFakes:
         self.checkout_calls.append(worker_python)
         return dict(self.checkout)
 
-    def evaluate(self, pool, policy, scenes):
-        if self.evaluate_error is not None:
-            raise self.evaluate_error
-        call = {"scenes": tuple(scenes), "seen": set(), "policy": policy}
-        self.evaluate_calls.append(call)
+    def spied(self, real_evaluate):
+        def evaluate(pool, policy, scenes):
+            if self.evaluate_error is not None:
+                raise self.evaluate_error
+            call = {"scenes": tuple(scenes), "seen": set(), "policy": policy}
+            self.evaluate_calls.append(call)
 
-        def spy(obs, rows):
-            call["seen"].update(int(seed) for seed in obs[:, fake_sim.SCENE_SEED_ENTRY].tolist())
-            return policy(obs, rows)
+            def spy(obs, rows):
+                call["seen"].update(int(seed) for seed in obs[:, fake_sim.SCENE_SEED_ENTRY].tolist())
+                return policy(obs, rows)
 
-        return self._real_evaluate(pool, spy, scenes)
+            return real_evaluate(pool, spy, scenes)
+
+        return evaluate
 
 
 @pytest.fixture
@@ -195,9 +200,24 @@ def _result_files(run):
     return sorted(p.name for p in run.rglob("*") if p.name.startswith(("benchmark_", "diagnostic_")))
 
 
+def _poses_name(result_name):
+    """benchmark_final_<sha>.json -> benchmark_poses_final_<sha>.npz"""
+    kind, rest = result_name.removesuffix(".json").split("_", 1)
+    return f"{kind}_poses_{rest}.npz"
+
+
 def _the_result(run, name):
-    assert _result_files(run) == [name]
-    return _load_strict(run / "checkpoints" / name)
+    """The record of the run's only evaluation, whose poses file shows every state of the record's episodes."""
+    assert _result_files(run) == sorted([name, _poses_name(name)])
+    record = _load_strict(run / "checkpoints" / name)
+    saved = load_poses(run / "checkpoints" / _poses_name(name))
+    assert (saved.task, saved.hand) == (SPEC.task, SPEC.hand)
+    assert list(saved.scene_seeds) == [episode["scene"]["scene_seed"] for episode in record["episodes"]]
+    # the fake's pose is [scene seed, episode step]: the reset pose, then one row per finite step
+    assert [poses.tolist() for poses in saved.poses] == [
+        [[episode["scene"]["scene_seed"], step] for step in range(episode["steps"] + 1)]
+        for episode in record["episodes"]]
+    return record
 
 
 def _files(run):
@@ -364,6 +384,8 @@ def test_a_reportable_result_holds_the_final_metrics_and_every_episode_in_scene_
 
     episodes = on_disk["episodes"]
     assert len(episodes) == n
+    episode_fields = {field.name for field in fields(dexjoco_evaluation.EpisodeResult)}
+    assert all(set(episode) == episode_fields for episode in episodes), "the poses are in their own file only"
     for episode, scene, steps, success in zip(episodes, TEST_SCENES, TEST_STEPS, TEST_SUCCESS):
         assert episode["scene"] == {"scene_seed": scene.scene_seed, "policy_seed": scene.policy_seed}
         assert (episode["success"], episode["steps"]) == (success, steps)
@@ -661,15 +683,35 @@ def test_a_wandb_failure_stops_the_evaluation_before_any_pool_or_file(run, fakes
     _assert_refused_before_any_episode(fakes, run, files_before)
 
 
-def test_an_existing_result_file_is_not_overwritten(run, fakes):
-    # catches: silently replacing a reported number
-    existing = run / "checkpoints" / f"benchmark_final_{HEAD[:12]}.json"
+@pytest.mark.parametrize("existing_name, args", [
+    (f"benchmark_final_{HEAD[:12]}.json", ["final.pt"]),
+    (f"benchmark_poses_final_{HEAD[:12]}.npz", ["final.pt"]),
+    (f"diagnostic_poses_best_{HEAD[:12]}.npz", ["best.pt", "--diagnostic"]),
+], ids=["result", "poses", "diagnostic_poses"])
+def test_an_existing_result_or_poses_file_is_not_overwritten(run, fakes, existing_name, args):
+    # catches: silently replacing a reported number, or noticing the poses file only after the episodes were played
+    existing = run / "checkpoints" / existing_name
     existing.write_text("{}\n")
     files_before = _files(run)
-    with pytest.raises(FileExistsError):
-        _main("--checkpoint", _final(run))
+    checkpoint, *options = args
+    with pytest.raises(FileExistsError, match=existing_name):
+        _main("--checkpoint", run / "checkpoints" / checkpoint, *options)
     _assert_refused_before_any_episode(fakes, run, files_before)
     assert existing.read_text() == "{}\n"
+
+
+def test_the_pool_records_poses_only_when_asked(monkeypatch):
+    # the real build_pool, which every other test replaces, on the fake simulation
+    # catches: record_poses accepted but not passed on (the evaluation would fail after its last episode), or always on
+    monkeypatch.setattr("dexjoco_env.simulation.UpstreamFactory", lambda task, hand: fake_sim.FakeFactory(SPEC))
+    dexjoco_cfg = _cfg(run_dir="unused").env.dexjoco
+    with dexjoco.build_pool(dexjoco_cfg, 1, RUN_SEED, torch.device("cpu"), record_poses=True) as pool:
+        obs, _ = pool.reset()
+        assert [pose.tolist() for pose in pool.poses] == [[obs[0, fake_sim.SCENE_SEED_ENTRY].item(), 0.0]]
+    with dexjoco.build_pool(dexjoco_cfg, 1, RUN_SEED, torch.device("cpu")) as pool:
+        pool.reset()
+        with pytest.raises(RuntimeError, match="record_poses"):
+            _ = pool.poses
 
 
 @pytest.mark.parametrize("diagnostic", [False, True], ids=["reportable", "diagnostic"])
@@ -823,6 +865,11 @@ def _refuse_existing_result(run, fakes, tmp_path):
     return _final(run), [], FileExistsError
 
 
+def _refuse_existing_poses(run, fakes, tmp_path):
+    (run / "checkpoints" / f"benchmark_poses_final_{HEAD[:12]}.npz").write_text("{}\n")
+    return _final(run), [], FileExistsError
+
+
 def _refuse_scene_in_training_range(run, fakes, tmp_path):
     fakes.scenes = (EvalScene(fake_sim.FAKE_TRAIN_START, 1),)
     return _final(run), [], ValueError
@@ -832,8 +879,9 @@ def _refuse_failing_mujoco_probe(run, fakes, tmp_path):
     return _final(run), ["--worker-python", _failing_mujoco_probe(tmp_path)], Exception
 
 
-@pytest.mark.parametrize("setup", [_refuse_non_final, _refuse_existing_result, _refuse_scene_in_training_range,
-                                   _refuse_failing_mujoco_probe], ids=lambda setup: setup.__name__.strip("_"))
+@pytest.mark.parametrize("setup", [_refuse_non_final, _refuse_existing_result, _refuse_existing_poses,
+                                   _refuse_scene_in_training_range, _refuse_failing_mujoco_probe],
+                         ids=lambda setup: setup.__name__.strip("_"))
 def test_a_refused_evaluation_never_resumes_the_wandb_run(run, fakes, monkeypatch, tmp_path, setup):
     # catches: resuming W&B as soon as --wandb is read, before the checks that need no pool
     calls, fake_run = _resumable_w_and_b_run(run, monkeypatch)
