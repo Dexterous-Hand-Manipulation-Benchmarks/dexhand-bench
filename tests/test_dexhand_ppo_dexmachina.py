@@ -40,7 +40,7 @@ def test_short_training_run(genesis_cpu, isolated_hand_cfgs, monkeypatch, tmp_pa
     from dexmachina.envs.run_spec import load_run_spec
     from dexmachina.envs.spec import EnvSpec
 
-    cfg = _cfg(tmp_path)
+    cfg = _cfg(tmp_path, {"diagnostic": True})     # 32 env steps of the 50M budget
     result = train(cfg)
     assert result["global_step"] == 32
     run_dir = Path(cfg.run_dir)
@@ -190,7 +190,7 @@ def test_a_run_whose_total_steps_end_before_the_budget_is_refused_as_stopped_sho
     from dexhand_ppo.train import train
 
     _patch_budget(monkeypatch, RUN_TOTAL_STEPS)
-    cfg = _cfg(tmp_path, {"total_steps": RUN_TOTAL_STEPS // 2})
+    cfg = _cfg(tmp_path, {"total_steps": RUN_TOTAL_STEPS // 2, "diagnostic": True})
     assert train(cfg)["global_step"] == RUN_TOTAL_STEPS // 2
     final = Path(cfg.run_dir) / "checkpoints" / "final.pt"
     with pytest.raises(RuntimeError, match="stopped short of the budget"):

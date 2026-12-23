@@ -207,6 +207,7 @@ def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexj
     monkeypatch.setattr(PPO, "update", spy_update)
     cfg, result = fake_dexjoco_run()
     assert result["global_step"] == 48
+    assert cfg.diagnostic is False, "a short DexJoCo run trains without diagnostic=true"
 
     horizon_rows = success_rows = 0
     for rewards, terminated, truncated, final_values, gamma, scale, (scaled, dones, _) in calls:
