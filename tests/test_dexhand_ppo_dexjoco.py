@@ -33,7 +33,7 @@ SPEC = replace(fake_sim.fake_spec(), gamma=TASK_GAMMA)
 HORIZON = SPEC.horizon
 SUCCESS_STEP = 3
 NAN_STEP = 2
-CHECKOUT = {"head": "test"}
+CHECKOUT = {"head": "test", "problems": []}
 
 
 def value_of(obs: torch.Tensor) -> torch.Tensor:
@@ -167,13 +167,24 @@ def test_the_evaluator_plays_each_scene_once_on_its_own_pool_and_saves_the_episo
 
 
 @pytest.fixture
-def fake_dexjoco_run(monkeypatch, tmp_path):
-    """train() on the fake simulation: pools, checkout and validation scenes faked; everything else real."""
+def fake_pools(monkeypatch):
+    """build_pool on the fake simulation; yields the pools built and closes them whatever the test's outcome."""
+    pools = []
+
     def fake_pool(dexjoco_cfg, num_envs, run_seed, device):
-        return DexJocoVecEnv(fake_sim.FakeFactory(SPEC, success_step=SUCCESS_STEP, success_step_spread=4),
-                             sys.executable, num_envs, run_seed, str(device))
+        pools.append(DexJocoVecEnv(fake_sim.FakeFactory(SPEC, success_step=SUCCESS_STEP, success_step_spread=4),
+                                   sys.executable, num_envs, run_seed, str(device)))
+        return pools[-1]
 
     monkeypatch.setattr(dexjoco, "build_pool", fake_pool)
+    yield pools
+    for pool in pools:
+        pool.close()
+
+
+@pytest.fixture
+def fake_dexjoco_run(fake_pools, monkeypatch, tmp_path):
+    """train() on the fake simulation: pools, checkout and validation scenes faked; everything else real."""
     monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: CHECKOUT)
     monkeypatch.setattr("dexjoco_env.eval_protocol.validation_scenes",
                         lambda task, count: tuple(EvalScene(20_000_000 + i, i) for i in range(count)))
@@ -230,6 +241,7 @@ def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexj
     assert provenance["env"]["kind"] == "dexjoco" and provenance["env"]["spec"]["gamma"] == TASK_GAMMA
     assert provenance["env"]["spec"]["end_semantics"] == "SUCCESS_TERMINATES_HORIZON_TRUNCATES"
     assert provenance["env"]["reward"] == "SuccessReward()"
+    assert provenance["env"]["dexjoco_env"]["problems"] == [], "a clean checkout trains without diagnostic=true"
     lines = [json.loads(line) for line in (run_dir / "metrics.jsonl").read_text().splitlines()]
     assert lines[-1]["ppo/updates_per_env_step"] == pytest.approx(lines[-1]["ppo/num_updates"] / 48)
     assert "train/episode_success" in lines[-1] and "eval/success" in lines[-1]
@@ -240,3 +252,24 @@ def test_a_training_run_uses_the_tasks_gamma_and_the_final_obs_targets(fake_dexj
 def test_a_gamma_that_differs_from_the_tasks_stops_the_run(fake_dexjoco_run):
     with pytest.raises(ValueError, match=f"task defines gamma {TASK_GAMMA}"):
         fake_dexjoco_run("ppo.gamma=0.99")
+
+
+def test_a_checkout_with_problems_is_refused_before_any_pool_is_built(fake_pools, monkeypatch):
+    problems = ["uncommitted changes in the simulator package", "the simulator is not at its pinned commit"]
+    monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: {**CHECKOUT, "problems": problems})
+    with pytest.raises(RuntimeError) as refused:
+        dexjoco.make_dexjoco_envs(_cfg())
+    message = str(refused.value)
+    assert all(problem in message for problem in problems), "the refusal names every problem of the checkout"
+    assert "diagnostic=true" in message, "the refusal says how to run anyway"
+    assert fake_pools == [], "the checkout is refused before any pool is built"
+
+
+@pytest.mark.parametrize("problems", [["uncommitted changes in the simulator package"], []],
+                         ids=["problems", "clean"])
+def test_a_diagnostic_run_trains_and_records_the_checkouts_problems(fake_dexjoco_run, monkeypatch, problems):
+    monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: {**CHECKOUT, "problems": problems})
+    cfg, result = fake_dexjoco_run("diagnostic=true")
+    assert result["global_step"] == cfg.total_steps
+    provenance = json.loads((Path(cfg.run_dir) / "provenance.json").read_text())
+    assert provenance["env"]["dexjoco_env"]["problems"] == problems
