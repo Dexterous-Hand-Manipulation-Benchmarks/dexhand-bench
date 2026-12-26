@@ -10,7 +10,7 @@ reppo = pytest.importorskip("src.jaxrl.reppo", reason="needs the reppo extra", e
 import jax  # noqa: E402  (after the skip: needs the reppo extra)
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
-from flax import struct  # noqa: E402
+from flax import nnx, struct  # noqa: E402
 
 # gymnax is installed only with the reppo extra; the type check runs with flashsac.
 from gymnax.environments import spaces  # noqa: E402  # pyright: ignore[reportMissingImports]
@@ -78,7 +78,7 @@ class RecordingEnv(FakeEnv):
         return obs, obs, state, reward + action[:, 0], done, info
 
 
-def _run(num_train_steps, num_eval, env, **train_fn_options):
+def _run(num_train_steps, num_eval, env, actor_min_std=0.1, **train_fn_options):
     """The final train state, the metrics, and the iterations after which log_callback (W&B, checkpoints) ran."""
     cfg = reppo.ReppoConfig(
         lr=3e-4, gamma=0.99, total_time_steps=num_train_steps * NUM_ENVS * NUM_STEPS, num_steps=NUM_STEPS,
@@ -86,7 +86,7 @@ def _run(num_train_steps, num_eval, env, **train_fn_options):
         normalize_env=True, polyak=1.0, exploration_noise_min=1.0, exploration_noise_max=1.0,
         exploration_base_envs=0, ent_start=0.01, ent_target_mult=0.5, kl_start=0.01, num_eval=num_eval,
         max_episode_steps=EPISODE_LENGTH, critic_hidden_dim=16, actor_hidden_dim=16, hl_gauss=True, num_bins=11,
-        vmin=0, vmax=50,
+        vmin=0, vmax=50, actor_min_std=actor_min_std,
     )  # fmt: skip
     logged_after = []
     train_fn = reppo.make_train_fn(
@@ -157,3 +157,14 @@ def test_training_without_evaluation_only_drops_the_evaluation():
     # Weights and optimiser states of actor and critic, observation statistics, env state, last observations, counters.
     _assert_bit_equal(state, expected_state, "state")
     assert logged_after == expected_logged_after == [2, 4, 5], "logging and checkpoints keep their iterations"
+
+
+@pytest.mark.parametrize("network", ["actor", "actor_target"])
+def test_the_policys_std_has_the_configs_minimum(network):
+    # catches: a setting that is recorded with the run but not used (the network's own default is 0.1)
+    state, _, _ = _run(1, 1, FakeEnv(), actor_min_std=0.3)
+    trained = getattr(state, network)
+    actor = nnx.merge(trained.graphdef, jax.tree.map(lambda x: x[0], trained.params))  # the only seed
+    obs = jnp.ones((1, OBS_DIM))
+    _, log_std = jnp.split(actor.actor_module(obs), 2, axis=-1)
+    np.testing.assert_allclose(actor.actor(obs).distribution.scale - jnp.exp(log_std), 0.3, rtol=1e-5)
