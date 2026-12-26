@@ -259,6 +259,15 @@ def test_a_gamma_that_differs_from_the_tasks_stops_the_run(fake_dexjoco_run):
         fake_dexjoco_run("ppo.gamma=0.99")
 
 
+def test_a_start_that_fails_after_the_pool_is_built_closes_the_pool(fake_pools, monkeypatch):
+    # catches: simulator workers (about 1.45 GB each) that outlive a refused start
+    monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: CHECKOUT)
+    with pytest.raises(ValueError, match="bootstrap_truncation"):
+        dexjoco.make_dexjoco_envs(_cfg("env.num_envs=2", "ppo.bootstrap_truncation=false"))
+    (pool,) = fake_pools
+    assert pool._closed
+
+
 def test_a_checkout_with_problems_is_refused_before_any_pool_is_built(fake_pools, monkeypatch):
     problems = ["uncommitted changes in the simulator package", "the simulator is not at its pinned commit"]
     monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: {**CHECKOUT, "problems": problems})
