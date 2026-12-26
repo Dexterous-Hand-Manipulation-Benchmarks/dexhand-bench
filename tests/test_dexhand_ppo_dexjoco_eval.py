@@ -13,6 +13,7 @@ import sys
 from dataclasses import fields, replace
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -131,6 +132,8 @@ class EvalFakes:
         self.evaluate_error = None    # raised by the episode loop
         monkeypatch.setattr(dexjoco, "build_pool", self.build_pool)
         monkeypatch.setattr(dexjoco, "dexjoco_checkout", self.dexjoco_checkout)
+        # save_poses reads the commits itself; CI has no simulator checkout
+        monkeypatch.setattr("dexjoco_env.pose_file.checkout_state", lambda: SimpleNamespace(**self.checkout))
         monkeypatch.setattr("dexjoco_env.eval_protocol.eval_scenes", lambda task: self.scenes)
         monkeypatch.setattr("dexjoco_env.eval_protocol.validation_scenes", _validation_scenes)
         # both loops, so that an evaluation through either one is seen
@@ -212,6 +215,8 @@ def _the_result(run, name):
     record = _load_strict(run / "checkpoints" / name)
     saved = load_poses(run / "checkpoints" / _poses_name(name))
     assert (saved.task, saved.hand) == (SPEC.task, SPEC.hand)
+    evaluated = record["provenance"]["evaluated_dexjoco_env"]
+    assert (saved.dexjoco_env_head, saved.simulator_head) == (evaluated["head"], evaluated["simulator_head"])
     assert list(saved.scene_seeds) == [episode["scene"]["scene_seed"] for episode in record["episodes"]]
     # the fake's pose is [scene seed, episode step]: the reset pose, then one row per finite step
     assert [poses.tolist() for poses in saved.poses] == [

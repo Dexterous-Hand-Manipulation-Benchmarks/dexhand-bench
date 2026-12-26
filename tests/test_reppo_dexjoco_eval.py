@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -125,6 +126,8 @@ class EvalFakes:
         for name in ("build_pool", "dexjoco_checkout", "eval_scenes", "validation_scenes"):
             monkeypatch.setattr(ev, name, getattr(self, name))
         monkeypatch.setattr(ev, "worker_mujoco_version", lambda worker_python: self.worker_mujoco)
+        # save_poses reads the commits itself; CI has no simulator checkout
+        monkeypatch.setattr("dexjoco_env.pose_file.checkout_state", lambda: SimpleNamespace(**self.checkout))
         monkeypatch.setattr(ev, "play_scenes", lambda *args: self.play(evaluate, *args))
         monkeypatch.setattr(ev, "evaluate_with_poses", lambda *args: self.play(evaluate_with_poses, *args))
 
@@ -322,6 +325,7 @@ def test_the_result_holds_every_episode_in_scene_order_with_its_poses_and_where_
     record = load_result(run, benchmark_files()[0])
     poses = load_poses(checkpoints_of(run) / benchmark_files()[1])
     assert (poses.task, poses.hand) == ("fake", "fake")
+    assert (poses.dexjoco_env_head, poses.simulator_head) == (CHECKOUT["head"], CHECKOUT["simulator_head"])
     assert poses.scene_seeds == tuple(scene.scene_seed for scene in TEST_SCENES)
     assert len(record["episodes"]) == len(poses.poses) == len(TEST_SCENES)
     rows = zip(record["episodes"], poses.poses, TEST_SCENES, TEST_STEPS, TEST_SUCCESS, strict=True)
