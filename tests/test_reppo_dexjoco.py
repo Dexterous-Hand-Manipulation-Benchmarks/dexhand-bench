@@ -354,8 +354,8 @@ def compose_dexjoco(*overrides: str):
 
 
 def test_the_default_config_holds_the_decided_settings_and_passes_the_check():
-    # catches: REPPO's own defaults left in place (10 trials, vmax 150, ent_start 0.01, gamma 0.99), a step budget that
-    # the trainer would cut to fewer iterations
+    # catches: REPPO's own defaults left in place (10 trials, vmax 150, ent_start 0.01, gamma 0.99, obs_norm_eps 0.01),
+    # a step budget that the trainer would cut to fewer iterations
     cfg = compose_dexjoco("env.worker_python=/some/python")
     env, hyper = cfg.env, cfg.hyperparameters
     assert (env.type, env.reward, env.online_eval) == ("dexjoco", "success", False)
@@ -364,6 +364,7 @@ def test_the_default_config_holds_the_decided_settings_and_passes_the_check():
     assert hyper.gamma is None, "null: the task's discount"
     assert (hyper.total_time_steps, hyper.num_steps, hyper.num_mini_batches) == (10_000_000, 1250, 80)
     assert (hyper.lmbda, hyper.num_eval) == (0.98, 10)
+    assert hyper.obs_norm_eps == 1e-4, "the food's position has a std of about 1 cm"
     assert (cfg.num_trials, cfg.num_seeds, bool(cfg.diagnostic)) == (1, 1, False)
     assert hyper.total_time_steps % (hyper.num_envs * hyper.num_steps) == 0, "not a whole number of iterations"
     reppo_dexjoco.check_run_settings(cfg)
@@ -685,14 +686,16 @@ def finished_run(tmp_path_factory):
         yield train_dexjoco_run(tmp_path_factory.mktemp("trained") / "run", patch)
 
 
-def test_a_run_trains_with_the_tasks_discount_and_records_it_with_the_env(finished_run):
+def test_a_run_trains_with_the_tasks_discount_and_the_configs_normaliser_and_records_them_with_the_env(finished_run):
     # catches: gamma null (or REPPO's default) in the config that was saved or in the one that trains, REPPO's episode
-    # length instead of the task's horizon, a provenance without the env
+    # length instead of the task's horizon, a provenance without the env, ReppoConfig's own normaliser
+    # constant (0.01) in place of the composed one
     (trained,) = finished_run.trainer_configs
     assert (trained.gamma, trained.max_episode_steps) == (TASK_GAMMA, HORIZON_STEPS)
     config = json.loads((finished_run.run_dir / "config.json").read_text())
     used = config["hyperparameters"]
     assert (used["gamma"], used["max_episode_steps"]) == (TASK_GAMMA, HORIZON_STEPS), "saved before it was resolved"
+    assert (trained.obs_norm_eps, used["obs_norm_eps"]) == (1e-4, 1e-4), "reppo_dexjoco's constant, trained and saved"
     assert (config["env"]["type"], config["env"]["worker_python"]) == ("dexjoco", sys.executable)
     env = json.loads((finished_run.run_dir / "provenance.json").read_text())["env"]
     assert (env["kind"], env["dexjoco_env"], env["spec"]["gamma"]) == ("dexjoco", CHECKOUT, TASK_GAMMA)

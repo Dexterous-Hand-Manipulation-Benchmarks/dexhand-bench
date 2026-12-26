@@ -484,7 +484,7 @@ def _main_settings(cfg):
     return {
         "total_time_steps": hyper.total_time_steps, "num_envs": hyper.num_envs, "num_steps": hyper.num_steps,
         "num_mini_batches": hyper.num_mini_batches, "num_bins": hyper.num_bins, "num_eval": hyper.num_eval,
-        "num_trials": cfg.num_trials, "actor_min_std": hyper.actor_min_std,
+        "num_trials": cfg.num_trials, "actor_min_std": hyper.actor_min_std, "obs_norm_eps": hyper.obs_norm_eps,
     }  # fmt: skip
 
 
@@ -492,7 +492,7 @@ def test_the_default_dexmachina_config_holds_the_benchmark_settings_and_passes_t
     cfg = _compose()
     assert _main_settings(cfg) == {
         "total_time_steps": 50_069_504, "num_envs": 8192, "num_steps": 32, "num_mini_batches": 512, "num_bins": 301,
-        "num_eval": 16, "num_trials": 1, "actor_min_std": 0.1,
+        "num_eval": 16, "num_trials": 1, "actor_min_std": 0.1, "obs_norm_eps": 0.01,
     }  # fmt: skip
     assert (cfg.env.type, cfg.env.device, cfg.num_seeds) == ("dexmachina", "cuda:0", 1)
     assert not cfg.diagnostic, "a run is a benchmark run unless it says otherwise"
@@ -507,7 +507,7 @@ def test_the_command_line_overrides_every_benchmark_setting_of_the_config():
     )  # fmt: skip
     assert _main_settings(cfg) == {
         "total_time_steps": 1000, "num_envs": 16, "num_steps": 4, "num_mini_batches": 8, "num_bins": 51, "num_eval": 3,
-        "num_trials": 2, "actor_min_std": 0.1,
+        "num_trials": 2, "actor_min_std": 0.1, "obs_norm_eps": 0.01,
     }  # fmt: skip
 
 

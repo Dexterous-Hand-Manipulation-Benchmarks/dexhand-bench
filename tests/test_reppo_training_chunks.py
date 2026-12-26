@@ -78,7 +78,7 @@ class RecordingEnv(FakeEnv):
         return obs, obs, state, reward + action[:, 0], done, info
 
 
-def _run(num_train_steps, num_eval, env, actor_min_std=0.1, **train_fn_options):
+def _run(num_train_steps, num_eval, env, actor_min_std=0.1, obs_norm_eps=0.01, **train_fn_options):
     """The final train state, the metrics, and the iterations after which log_callback (W&B, checkpoints) ran."""
     cfg = reppo.ReppoConfig(
         lr=3e-4, gamma=0.99, total_time_steps=num_train_steps * NUM_ENVS * NUM_STEPS, num_steps=NUM_STEPS,
@@ -86,7 +86,7 @@ def _run(num_train_steps, num_eval, env, actor_min_std=0.1, **train_fn_options):
         normalize_env=True, polyak=1.0, exploration_noise_min=1.0, exploration_noise_max=1.0,
         exploration_base_envs=0, ent_start=0.01, ent_target_mult=0.5, kl_start=0.01, num_eval=num_eval,
         max_episode_steps=EPISODE_LENGTH, critic_hidden_dim=16, actor_hidden_dim=16, hl_gauss=True, num_bins=11,
-        vmin=0, vmax=50, actor_min_std=actor_min_std,
+        vmin=0, vmax=50, actor_min_std=actor_min_std, obs_norm_eps=obs_norm_eps,
     )  # fmt: skip
     logged_after = []
     train_fn = reppo.make_train_fn(
@@ -168,3 +168,12 @@ def test_the_policys_std_has_the_configs_minimum(network):
     obs = jnp.ones((1, OBS_DIM))
     _, log_std = jnp.split(actor.actor_module(obs), 2, axis=-1)
     np.testing.assert_allclose(actor.actor(obs).distribution.scale - jnp.exp(log_std), 0.3, rtol=1e-5)
+
+
+def test_the_rollouts_observations_are_normalised_with_the_configs_constant():
+    # The observations are 0 at the reset, then 1, 2, 0, 1: mean 0.8, variance 0.56 and the last one is 1.
+    # catches: a setting that is recorded with the run but not used, for the actor or the critic, or added outside the
+    # root
+    state, _, _ = _run(1, 1, FakeEnv(), obs_norm_eps=0.44)
+    np.testing.assert_allclose(state.last_obs, np.full((1, NUM_ENVS, OBS_DIM), 0.2), rtol=1e-5)
+    np.testing.assert_allclose(state.last_critic_obs, np.full((1, NUM_ENVS, OBS_DIM), 0.2), rtol=1e-5)

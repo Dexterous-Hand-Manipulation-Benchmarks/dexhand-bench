@@ -198,14 +198,14 @@ class ProbeEnv(FakeTrainEnv):
         return self.raw_obs, self.raw_obs, state, zeros, zeros > 0, {"received_action": action}
 
 
-def training_path_actions(state, raw_obs, normalize_env: bool = True) -> np.ndarray:
+def training_path_actions(state, raw_obs, normalize_env: bool = True, eps: float = 0.01) -> np.ndarray:
     """What reaches the env in the trainer's own evaluation (make_eval_fn on make_train_fn's wrapper stack) for these
     raw observations: normalised with the training statistics on reset, make_policy's action, clipped by ClipAction."""
     state = one_seed(state)
     env = jax_wrappers.ClipAction(jax_wrappers.LogWrapper(ProbeEnv(raw_obs), len(raw_obs)))
     key = jax.random.PRNGKey(0)
     if normalize_env:
-        env = jax_wrappers.NormalizeVec(env)
+        env = jax_wrappers.NormalizeVec(env, eps)
         obs, _, env_state = env.reset(key, state.last_env_state)
     else:
         obs, _, env_state = env.reset(key)
@@ -483,36 +483,62 @@ def assert_nothing_happened(fakes: EvalFakes, run_dir: Path, files_before: dict[
 
 
 def test_normalize_is_the_function_the_training_wrapper_normalises_with():
-    # catches: another epsilon (1e-8), epsilon outside the root, dividing by the variance
+    # catches: a fixed epsilon (0.01, 1e-8), epsilon outside the root, dividing by the variance, epsilon ignored in
+    # reset, in step or for the critic, a default that hides a caller without the run's epsilon
+    eps = 0.25
     obs = jnp.array([[3.0, 0.7], [-1.0, 0.5]])
-    mean, var = jnp.array([1.0, 0.5]), jnp.array([3.99, 0.0])
-    normalised = jax_wrappers.normalize(obs, mean, var)
-    np.testing.assert_allclose(normalised, [[1.0, 2.0], [-1.0, 0.0]], rtol=1e-5, atol=1e-6)
+    mean, var = jnp.array([1.0, 0.5]), jnp.array([3.75, 0.0])
+    normalised = jax_wrappers.normalize(obs, mean, var, eps)
+    np.testing.assert_allclose(normalised, [[1.0, 0.4], [-1.0, 0.0]], rtol=1e-5, atol=1e-6)
 
     statistics = SimpleNamespace(mean=mean, var=var, critic_mean=mean + 1, critic_var=var + 1, count=8)
-    env = jax_wrappers.NormalizeVec(jax_wrappers.LogWrapper(ProbeEnv(obs), 2))
-    from_wrapper, _, _ = env.reset(jax.random.PRNGKey(0), statistics)
+    raw_env = jax_wrappers.LogWrapper(ProbeEnv(obs), 2)
+    env = jax_wrappers.NormalizeVec(raw_env, eps)
+    key = jax.random.PRNGKey(0)
+    from_wrapper, critic_reset, state = env.reset(key, statistics)
     np.testing.assert_array_equal(normalised, from_wrapper, err_msg="NormalizeVec normalises differently")
+    stepped, critic_stepped, next_state, *_ = env.step(key, state, jnp.zeros((2, ACTION_DIM)))
+    for what, actual, used_mean, used_var in (
+        ("reset, critic", critic_reset, state.critic_mean, state.critic_var),
+        ("step, actor", stepped, next_state.mean, next_state.var),
+        ("step, critic", critic_stepped, next_state.critic_mean, next_state.critic_var),
+    ):
+        expected = (obs - used_mean) / np.sqrt(used_var + eps)
+        np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6, err_msg=what)
+
+    with pytest.raises(TypeError):
+        jax_wrappers.normalize(obs, mean, var)
+    with pytest.raises(TypeError):
+        jax_wrappers.NormalizeVec(raw_env)
 
 
 @pytest.mark.parametrize("name", [step_name(8), FINAL])
 def test_a_loaded_checkpoint_holds_the_saved_step_count_and_actor_statistics_without_the_seed_axis(
     written_run, trained, name
 ):
-    # catches: the critic's statistics, the num_seeds axis left on, the step count taken from the name
-    checkpoint = ev.load_checkpoint(checkpoints_of(written_run) / name, dataclasses.asdict(reppo_config()))
+    # catches: the critic's statistics, the num_seeds axis left on, the step count taken from the name, a silent 0.01
+    # for a run config without the normaliser's constant
+    hyperparameters = dataclasses.asdict(reppo_config(obs_norm_eps=1e-4))
+    checkpoint = ev.load_checkpoint(checkpoints_of(written_run) / name, hyperparameters)
     state = trained[name]
     env_steps = {step_name(8): 8, FINAL: FINAL_STEPS}[name]
     assert (checkpoint.env_steps, checkpoint.iteration) == (env_steps, env_steps // STEPS_PER_ITERATION)
     np.testing.assert_array_equal(checkpoint.obs_mean, state.last_env_state.mean[0])
     np.testing.assert_array_equal(checkpoint.obs_var, state.last_env_state.var[0])
+    assert checkpoint.obs_norm_eps == 1e-4, "the constant of the run's config"
+    del hyperparameters["obs_norm_eps"]
+    with pytest.raises(KeyError, match="obs_norm_eps"):
+        ev.load_checkpoint(checkpoints_of(written_run) / name, hyperparameters)
 
 
-@pytest.mark.parametrize("normalize_env", [True, False], ids=["normalised", "raw"])
-def test_a_loaded_checkpoint_acts_like_the_trainers_own_evaluation(trained, tmp_path, normalize_env):
+@pytest.mark.parametrize(
+    ("normalize_env", "eps"), [(True, 0.01), (True, 1e-4), (False, 0.01)], ids=["normalised", "normalised-1e-4", "raw"]
+)
+def test_a_loaded_checkpoint_acts_like_the_trainers_own_evaluation(trained, tmp_path, normalize_env, eps):
     # catches: statistics updated with the evaluated observations, no clip, the critic's statistics, no normalisation
-    # (or one where the run had none), actor_target or another network size, sampled actions
-    cfg = reppo_config(normalize_env=normalize_env)
+    # (or one where the run had none), actor_target or another network size, sampled actions, another constant under the
+    # root than the run's
+    cfg = reppo_config(normalize_env=normalize_env, obs_norm_eps=eps)
     final = trained[FINAL]
     if not normalize_env:
         # The env state of a run without NormalizeVec around the env, which the trainer cannot produce today: its reset
@@ -521,7 +547,7 @@ def test_a_loaded_checkpoint_acts_like_the_trainers_own_evaluation(trained, tmp_
     save_checkpoints(tmp_path, {FINAL: final})
     raw_obs = np.random.default_rng(0).normal([0.0, 2.0, -3.0, 0.5], [2.0, 1.0, 4.0, 0.2], (64, OBS_DIM))
     raw_obs = raw_obs.astype(np.float32)
-    expected = training_path_actions(final, raw_obs, normalize_env)
+    expected = training_path_actions(final, raw_obs, normalize_env, eps)
 
     checkpoint = ev.load_checkpoint(tmp_path / FINAL, dataclasses.asdict(cfg))
     actions = ev.deterministic_policy(checkpoint)(torch.from_numpy(raw_obs.copy()))
@@ -546,10 +572,13 @@ def test_a_loaded_checkpoint_acts_like_the_trainers_own_evaluation(trained, tmp_
     mean = np.asarray(stats.mean) + (raw_obs.mean(0) - np.asarray(stats.mean)) * len(raw_obs) / total
     spread = np.square(raw_obs.mean(0) - np.asarray(stats.mean)) * count * len(raw_obs) / total
     var = (np.asarray(stats.var) * count + raw_obs.var(0) * len(raw_obs) + spread) / total
+    other_eps = {0.01: 1e-4, 1e-4: 0.01}[eps]
     wrong = {
-        "no clip": unclipped((raw_obs - stats.mean) / np.sqrt(stats.var + 0.01)),
-        "updated statistics": unclipped((raw_obs - mean) / np.sqrt(var + 0.01)).clip(-0.999, 0.999),
-        "critic statistics": unclipped((raw_obs - stats.critic_mean) / np.sqrt(stats.critic_var + 0.01)),
+        "no clip": unclipped((raw_obs - stats.mean) / np.sqrt(stats.var + eps)),
+        "updated statistics": unclipped((raw_obs - mean) / np.sqrt(var + eps)).clip(-0.999, 0.999),
+        "critic statistics": unclipped((raw_obs - stats.critic_mean) / np.sqrt(stats.critic_var + eps)),
+        "another constant": unclipped((raw_obs - stats.mean) / np.sqrt(stats.var + other_eps)).clip(-0.999, 0.999),
+        "outside the root": unclipped((raw_obs - stats.mean) / (np.sqrt(stats.var) + eps)).clip(-0.999, 0.999),
         "raw observations": unclipped(raw_obs).clip(-0.999, 0.999),
     }
     for variant, wrong_actions in wrong.items():

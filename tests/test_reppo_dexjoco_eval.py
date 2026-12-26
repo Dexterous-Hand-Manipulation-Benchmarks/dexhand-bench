@@ -280,7 +280,8 @@ def assert_metrics(actual: dict[str, Any], expected: dict[str, float]) -> None:
 def test_only_the_final_checkpoint_plays_the_test_scenes_and_every_checkpoint_the_validation_scenes(run, fakes):
     # catches: the curve scored on the test scenes, another checkpoint's score under the final one's name, the final
     # state scored twice in the curve (its step checkpoint), one pool per checkpoint or one of the training's size,
-    # scenes sorted or cut, curve metrics under final names, a record that differs from its file
+    # scenes sorted or cut, curve metrics under final names, a record that differs from its file, a policy that
+    # normalises with another constant than the run's config (1e-4)
     records = ev.evaluate_run(run)
 
     validation = tuple(EvalScene(seed, seed) for seed in VALIDATION_SEEDS[:NUM_CURVE_SCENES])
@@ -307,6 +308,16 @@ def test_only_the_final_checkpoint_plays_the_test_scenes_and_every_checkpoint_th
     assert torch.equal(actions[benchmark_files()[0]], actions[curve_file(FINAL)]), "the same final policy"
     policies = [actions[name] for name in CURVE_FILES]
     assert not any(torch.allclose(a, b) for i, a in enumerate(policies) for b in policies[:i])
+    hyperparameters = json.loads((run / "config.json").read_text())["hyperparameters"]
+    checkpoint = ev.load_checkpoint(checkpoints_of(run) / FINAL, hyperparameters)
+
+    def action_with(eps):
+        obs = (PROBE.numpy() - checkpoint.obs_mean) / np.sqrt(checkpoint.obs_var + eps)
+        return np.asarray(checkpoint.actor.det_action(obs)).clip(-0.999, 0.999)
+
+    played = actions[benchmark_files()[0]].numpy()
+    np.testing.assert_allclose(played, action_with(1e-4), atol=1e-5, err_msg="not reppo_dexjoco's obs_norm_eps")
+    assert np.abs(played - action_with(0.01)).max() > 1e-3, "the constant changes nothing here"
 
     assert (final["reportable"], final["not_reportable_because"]) == (True, [])
     assert set(final["metrics"]) == set(expected_final_metrics())
