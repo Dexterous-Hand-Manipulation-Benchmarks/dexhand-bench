@@ -263,7 +263,8 @@ def test_a_start_that_fails_after_the_pool_is_built_closes_the_pool(fake_pools, 
     # catches: simulator workers (about 1.45 GB each) that outlive a refused start
     monkeypatch.setattr(dexjoco, "dexjoco_checkout", lambda worker_python: CHECKOUT)
     with pytest.raises(ValueError, match="bootstrap_truncation"):
-        dexjoco.make_dexjoco_envs(_cfg("env.num_envs=2", "ppo.bootstrap_truncation=false"))
+        # without evaluation: its scenes come from the simulator checkout, which CI does not have
+        dexjoco.make_dexjoco_envs(_cfg("env.num_envs=2", "ppo.bootstrap_truncation=false", "eval.enabled=false"))
     (pool,) = fake_pools
     assert pool._closed
 
