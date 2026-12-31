@@ -273,6 +273,7 @@ def test_a_non_positive_fps_is_refused_before_any_env_is_built(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="the renderer refuses macOS before it looks at the output")
 def test_the_cli_writes_next_to_the_trajectory_by_default_and_refuses_an_existing_video(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     save_run_spec(run_dir, _spec(), {})
@@ -471,11 +472,15 @@ def offscreen_gl(genesis_cpu: None) -> None:
             f"Genesis cannot get an offscreen EGL context on this machine, so nothing can be rendered: {error!r}"
         )
 
-    # Without libEGL, PyOpenGL's loader returns None instead of raising, and importing egl then fails with an
+    # Without libEGL, PyOpenGL's loader returns None on Linux instead of raising, and importing egl then fails with an
     # AttributeError on None. PyOpenGL's EGL platform (OpenGL/platform/egl.py) loads libEGL with this same call.
     from OpenGL.platform import ctypesloader
 
-    if ctypesloader.loadLibrary(ctypes.cdll, "EGL") is None:
+    try:
+        library = ctypesloader.loadLibrary(ctypes.cdll, "EGL")
+    except OSError as error:  # what the loader does on macOS
+        skip(error)
+    if library is None:
         skip(OSError("PyOpenGL cannot load libEGL (no libEGL.so or libEGL.so.<n> on the library path)"))
     try:
         from genesis.ext.pyrender.platforms import egl

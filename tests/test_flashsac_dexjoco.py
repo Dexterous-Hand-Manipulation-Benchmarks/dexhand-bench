@@ -124,6 +124,23 @@ def test_gamma_that_differs_from_the_task_is_refused(make_env: Callable[..., Any
         make_env(gamma=0.95)
 
 
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_a_failed_start_leaves_no_simulator_worker_running(
+    make_env: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
+) -> None:
+    workers: list[Any] = []
+
+    def fail(pool: Any, config: Any) -> None:
+        workers.extend(pool._processes)  # close() empties the pool's own list
+        raise error
+
+    monkeypatch.setattr(flash_dexjoco, "DexJocoFlashSACWrapper", fail)
+    with pytest.raises(error):
+        make_env()
+    assert len(workers) == NUM_ENVS
+    assert all(worker.poll() is not None for worker in workers)
+
+
 def test_other_end_semantics_are_refused() -> None:
     spec = dataclasses.replace(fake_sim.fake_spec(), end_semantics=OtherSemantics.EVERY_END_TERMINAL)
     config = flash_dexjoco.DexJocoEnvConfig.from_hydra(HYDRA_KWARGS)

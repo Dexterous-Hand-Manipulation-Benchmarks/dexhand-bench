@@ -27,10 +27,11 @@ class PotentialShaping:
 
     `Phi(s')` of a terminated step (a success, a diverged simulation) is 0: nothing is bootstrapped after it, so a
     potential kept there would be paid out and could change which policy is best. A time-out keeps the potential of the
-    episode's last sample; the learner must bootstrap from that state (`final_obs`). `Phi(s)` of an episode's first step
-    is the potential of its reset state. `gamma` must be the discount every method trains with: with any other
-    discount, holding a high potential pays a reward of its own. Resetting single envs of the wrapped env directly
-    (bypassing this layer) would leave their previous potential stale.
+    episode's last sample; the learner must bootstrap from that state (`final_obs`). So `terminated` must mean a true
+    end: DexMachina also reports the end of the demo as terminated and must not be wrapped as it is. `Phi(s)` of an
+    episode's first step is the potential of its reset state. `gamma` must be the discount every method trains with:
+    with any other discount, holding a high potential pays a reward of its own. Resetting single envs of the wrapped env
+    directly (bypassing this layer) would leave their previous potential stale.
     """
 
     def __init__(self, env: TorchVecEnv, potential: Potential, gamma: float, success_scale: float) -> None:
